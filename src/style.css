@@ -54,7 +54,21 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .hits li code { font-size: 13px; }
 .hits .ctx { color: var(--mute); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .units { display: grid; gap: 6px; }
+.units { gap: 10px; }
+.unit { border-left: 3px solid var(--line); padding-left: 8px; }
 .units .u { display: grid; grid-template-columns: 1fr 1.3fr auto; gap: 6px; }
+.units .u2 { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 4px; align-items: center; }
+.units .u2 select { font-size: 13px; padding: 5px 6px; }
+label.ck { display: flex; gap: 4px; align-items: center; margin: 0; color: var(--ink); font-size: 13px; white-space: nowrap; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; margin: 4px 0 8px; }
+.seg button { border-radius: 0; font-weight: 600; }
+.seg button:first-child { border-radius: 6px 0 0 6px; }
+.seg button:last-child { border-radius: 0 6px 6px 0; }
+.seg button.on-f { background: var(--friendly); color: #fff; border-color: var(--friendly); }
+.seg button.on-e { background: var(--enemy); color: #fff; border-color: var(--enemy); }
+b.tf { color: var(--friendly); }
+b.te { color: var(--enemy); }
+.bad { color: var(--accent-ink); }
 .big { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
 .big div { background: var(--chip); border-radius: 6px; padding: 8px 10px; }
 .big b { font-size: 22px; display: block; line-height: 1.1; }
@@ -76,7 +90,10 @@ details > summary { cursor: pointer; font-weight: 600; font-size: 14px; margin: 
 .mk-kt { width: 26px; height: 26px; background: #fff; color: #111; border: 2px solid #111; clip-path: polygon(50% 0, 100% 100%, 0 100%); padding-top: 9px; }
 .mk-hi { width: 10px; height: 10px; background: #fff; border: 2px solid #5b3a00; transform: rotate(45deg); }
 .mk-lo { width: 10px; height: 10px; background: #1f78b4; border: 2px solid #fff; border-radius: 50%; }
-.mk-unit { width: 22px; height: 15px; background: #80b4ff; border: 2px solid #003a8c; }
+.mk-unit { width: 24px; height: 16px; background: #80b4ff; border: 2px solid #003a8c; color: #002060; font-size: 9px; }
+.mk-enemy { width: 24px; height: 24px; background: #d7263d; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); color: #fff; font-size: 9px; }
+.mk-unit.rtx { border-style: dashed; }
+.mk-enemy.rtx { background: #ff8a97; color: #4a0008; }
 .maplibregl-popup-content { color: #16181b; font-size: 13px; }
 @media (max-width: 1150px) {
   html, body { height: auto; }

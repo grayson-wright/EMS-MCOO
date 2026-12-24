@@ -57,3 +57,53 @@ export async function runPhase1(s: Scenario, fetcher: TileFetcher, progress?: Pr
 export function pointLonLat(grid: Grid, x: number, y: number) {
   return fromUtm(x, y, grid.frame);
 }
+
+// ---------------------------------------------------------------------------------------------- comms (VHF)
+
+import { analyzeNet, radioById, recommendRetrans, type NetResult, type NetStation, type RetransCandidate, type Side } from "./radio";
+import { toUtm } from "./geo";
+import type { UnitEntry } from "./scenario";
+
+export interface SideComms {
+  net: NetResult;
+  /** Stations that could be placed (grid read); same order as the scenario's units with a readable grid. */
+  placed: { index: number; name: string; x: number; y: number }[];
+  retrans: RetransCandidate[];
+}
+
+export interface CommsResult {
+  friendly: SideComms;
+  enemy: SideComms;
+}
+
+function stationsFor(units: UnitEntry[], side: Side, grid: Grid) {
+  const placed: SideComms["placed"] = [];
+  const stations: NetStation[] = [];
+  units.forEach((u, index) => {
+    let ll;
+    try {
+      ll = parseGrid(u.grid);
+    } catch {
+      return;
+    }
+    const [x, y] = toUtm(ll[0], ll[1], grid.frame);
+    placed.push({ index, name: u.name || `Unit ${index + 1}`, x, y });
+    stations.push({ name: u.name || `Unit ${index + 1}`, x, y, radio: radioById(u.radio, side), retrans: !!u.retrans });
+  });
+  return { placed, stations };
+}
+
+export function runComms(s: Scenario, p1: Pick<Phase1Result, "grid" | "mask" | "terrain">, progress?: (side: Side, d: number, t: number) => void): CommsResult {
+  const k = s.keyTerrain.k;
+  const candidates = p1.terrain.screened.slice(0, 8).map((c) => ({ x: c.x, y: c.y, z: c.z, id: c.id }));
+  const one = (side: Side): SideComms => {
+    const units = side === "friendly" ? s.friendlyUnits : s.enemyUnits;
+    const { placed, stations } = stationsFor(units, side, p1.grid);
+    const field = radioById(side === "friendly" ? s.comms.friendlyField : s.comms.enemyField, side);
+    const net = analyzeNet(p1.grid, p1.mask, side, stations, field, k, (d, t) => progress?.(side, d, t));
+    const rtx = radioById(side === "friendly" ? "vhf-mast" : "r168-25ue-mast", side);
+    const retrans = stations.length ? recommendRetrans(p1.grid, p1.mask, net, stations, candidates, rtx, field, k) : [];
+    return { net, placed, retrans };
+  };
+  return { friendly: one("friendly"), enemy: one("enemy") };
+}

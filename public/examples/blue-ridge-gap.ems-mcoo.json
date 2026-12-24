@@ -3,7 +3,7 @@
   "schema": "ems-mcoo/scenario@1",
   "name": "Example: Exercise BLUE RIDGE GAP (fictional)",
   "dtg": "050600Z JAN 27",
-  "ordersText": "1. SITUATION. a. Area of Operations. AO GAP is bounded by the northwest corner 18S TK 4743 0972 and the southeast corner 18S UJ 1016 4682. b. Enemy forces (fictional) hold South Mountain and the Catoctin ridge west of the Monocacy River.\n3. EXECUTION. 1st Bn CP vic 18S TJ 9512 6608. 2d Bn CP vic 18S UJ 0175 5592. Regimental Main vic 18S UJ 0725 6911.",
+  "ordersText": "1. SITUATION. a. Area of Operations. AO GAP is bounded by the northwest corner 18S TK 4743 0972 and the southeast corner 18S UJ 1016 4682. b. Enemy forces (fictional): an enemy brigade CP vic 18S TJ 6000 8000 with a battalion forward vic 18S TJ 6500 6000, holding South Mountain west of the Monocacy River.\n3. EXECUTION. Regimental Main vic 18S UJ 0725 6911. 2d Bn CP vic 18S UJ 0175 5592. 1st Bn CP vic 18S TJ 8000 6900 in the Middletown Valley, west of the Catoctin ridge.",
   "ao": {
     "nw": "18S TK 4743 0972",
     "se": "18S UJ 1016 4682"
@@ -22,17 +22,37 @@
   },
   "friendlyUnits": [
     {
-      "name": "1st Bn CP",
-      "grid": "18S TJ 9512 6608"
+      "name": "Regt Main",
+      "grid": "18S UJ 0725 6911",
+      "radio": "vhf-mast"
     },
     {
       "name": "2d Bn CP",
-      "grid": "18S UJ 0175 5592"
+      "grid": "18S UJ 0175 5592",
+      "radio": "vhf-mast"
     },
     {
-      "name": "Regt Main",
-      "grid": "18S UJ 0725 6911"
+      "name": "1st Bn CP",
+      "grid": "18S TJ 8000 6900",
+      "radio": "vhf-vehicle"
     }
   ],
-  "enemyNotes": "Fictional opposing force holds South Mountain and the Catoctin ridge west of the Monocacy River."
+  "enemyNotes": "Fictional opposing force: brigade CP west of South Mountain, one battalion forward.",
+  "enemyUnits": [
+    {
+      "name": "Enemy Bde CP",
+      "grid": "18S TJ 6000 8000",
+      "radio": "r168-25ue-mast"
+    },
+    {
+      "name": "Enemy Bn CP",
+      "grid": "18S TJ 6500 6000",
+      "radio": "r168-25ue"
+    }
+  ],
+  "comms": {
+    "band": "VHF",
+    "friendlyField": "vhf-manpack",
+    "enemyField": "r168-5un"
+  }
 }

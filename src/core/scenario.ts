@@ -9,6 +9,10 @@ export const BANNER = "UNCLASSIFIED // EWS EXERCISE USE ONLY";
 export interface UnitEntry {
   name: string;
   grid: string;
+  /** Radio profile id (see core/radio.ts); defaults to the side's manpack. */
+  radio?: string;
+  /** A retrans site relays the net like any station; the flag labels it on the map and in tables. */
+  retrans?: boolean;
   notes?: string;
 }
 
@@ -30,8 +34,17 @@ export interface Scenario {
     marginKm: number;
   };
   keyTerrain: KeyTerrainSettings;
+  /** Friendly stations on the net. The first is net control. */
   friendlyUnits: UnitEntry[];
+  /** Enemy stations entered by the student or instructor (fictional). The first is net control. */
+  enemyUnits: UnitEntry[];
   enemyNotes?: string;
+  comms: {
+    band: "VHF";
+    /** Radio a soldier in the field carries, for "where can we talk from". */
+    friendlyField: string;
+    enemyField: string;
+  };
 }
 
 export function newScenario(): Scenario {
@@ -42,6 +55,8 @@ export function newScenario(): Scenario {
     terrain: { cellM: "auto", marginKm: 5 },
     keyTerrain: { ...DEFAULT_KEY_TERRAIN },
     friendlyUnits: [],
+    enemyUnits: [],
+    comms: { band: "VHF", friendlyField: "vhf-manpack", enemyField: "r168-5un" },
   };
 }
 
@@ -59,5 +74,7 @@ export function readScenario(obj: unknown): Scenario {
     terrain: { ...base.terrain, ...(o.terrain ?? {}) },
     keyTerrain: { ...base.keyTerrain, ...(o.keyTerrain ?? {}) },
     friendlyUnits: Array.isArray(o.friendlyUnits) ? o.friendlyUnits : [],
+    enemyUnits: Array.isArray(o.enemyUnits) ? o.enemyUnits : [],
+    comms: { ...base.comms, ...(o.comms ?? {}) },
   };
 }

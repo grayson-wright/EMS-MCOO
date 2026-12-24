@@ -5,11 +5,12 @@ import { defineAo, type Ao } from "./core/ao";
 import { lonLatToMgrs, type LonLat } from "./core/geo";
 import { findGrids, parseGrid, type GridHit } from "./core/gridFinder";
 import { Grid } from "./core/grid";
-import type { Stage } from "./core/pipeline";
 import { BANNER, newScenario, readScenario, type Scenario } from "./core/scenario";
 import { TERRARIUM_URL } from "./core/terrarium";
 import { DEAD_ZONE_ANGLE_DEG, type KeyTerrainSite, type TerrainPoint } from "./core/terrainAnalysis";
-import type { SerializedResult, WorkerMessage } from "./worker";
+import { RADIOS, type Side } from "./core/radio";
+import type { UnitEntry } from "./core/scenario";
+import type { SerializedResult, WorkerMessage, WorkerStage } from "./worker";
 
 // ---------------------------------------------------------------- state
 const STORE = "ems-mcoo.scenario.v1";
@@ -18,7 +19,9 @@ let hits: GridHit[] = [];
 let result: SerializedResult | null = null;
 let grid: Grid | null = null;
 let running = false;
-const layersOn = { dead: true, coverage: false, kt: true, highs: false, lows: false, units: true, hillshade: true };
+const layersOn = { comms: true, commsDead: true, dead: false, coverage: false, kt: true, highs: false, lows: false, units: true, enemies: true, hillshade: true };
+/** Which side's communications the map and results show. */
+let view: Side = "friendly";
 
 function loadStored(): Scenario {
   try {
@@ -107,20 +110,17 @@ function renderPanel() {
       <div><b>${fmt(ao.cellM)} m</b><span>analysis grid spacing</span></div>
     </div>` : ""}
 
-  <h3>Friendly units</h3>
-  <p class="note">Name and grid for each CP or radio site you know. Phase 2 uses these for coverage; for now they show on the map.</p>
-  <div class="units" id="units">${scenario.friendlyUnits
-    .map(
-      (u, i) => `<div class="u"><input type="text" aria-label="Unit ${i + 1} name" data-u="${i}" data-f="name" value="${esc(u.name)}">
-      <input type="text" aria-label="Unit ${i + 1} grid" data-u="${i}" data-f="grid" value="${esc(u.grid)}" class="${u.grid && !tryParse(u.grid) ? "bad" : ""}">
-      <button type="button" class="small" data-del="${i}" aria-label="Remove unit ${i + 1}">✕</button></div>`,
-    )
-    .join("")}</div>
-  <div class="row"><button type="button" id="b-addunit">Add a unit</button></div>
+  <h3>Friendly stations</h3>
+  <p class="note">Each CP, unit or retrans on the net. The first is net control. A unit behind a ridge only joins the net through a retrans or a unit both sides can reach.</p>
+  ${unitRows("friendly")}
+  <div class="row"><button type="button" data-add="friendly">Add a friendly station</button></div>
 
-  <h3>Enemy situation</h3>
-  <label for="f-enemy">Notes from paragraph 1b (used from Phase 3 on)</label>
-  <textarea id="f-enemy" style="min-height:70px">${esc(scenario.enemyNotes)}</textarea>
+  <h3>Enemy stations (fictional)</h3>
+  <p class="note">Enemy CPs and radios from paragraph 1b or the instructor's laydown. The first is his net control.</p>
+  ${unitRows("enemy")}
+  <div class="row"><button type="button" data-add="enemy">Add an enemy station</button></div>
+  <label for="f-enemy">Enemy situation notes</label>
+  <textarea id="f-enemy" style="min-height:60px">${esc(scenario.enemyNotes)}</textarea>
 
   <details>
     <summary>Analysis settings</summary>
@@ -135,8 +135,8 @@ function renderPanel() {
     <p class="hint">"auto" spacing keeps the grid near 600,000 cells: about 90 m for a small AO, 400 m for 45,000 km².</p>
   </details>
 
-  <h2><span class="n">3</span>Terrain and key terrain</h2>
-  <div class="row"><button type="button" class="pri" id="b-run" ${!ao || running ? "disabled" : ""}>${running ? "Running…" : "Run terrain analysis"}</button></div>
+  <h2><span class="n">3</span>Terrain, key terrain and VHF coverage</h2>
+  <div class="row"><button type="button" class="pri" id="b-run" ${!ao || running ? "disabled" : ""}>${running ? "Running…" : "Run the analysis"}</button></div>
 
   <h3>Scenario file</h3>
   <div class="row">
@@ -150,13 +150,34 @@ function renderPanel() {
   drawUnits();
 }
 
+const unitsOf = (side: Side): UnitEntry[] => (side === "friendly" ? scenario.friendlyUnits : scenario.enemyUnits);
+
+function unitRows(side: Side): string {
+  const units = unitsOf(side);
+  if (!units.length) return `<p class="note">None yet. Add one, use a grid from the order, or click the map.</p>`;
+  const radios = RADIOS.filter((r) => r.side === side);
+  return `<div class="units">${units
+    .map((u, i) => {
+      const st = result?.comms[side].net.stations.find((_, n) => result!.comms[side].placed[n]?.index === i);
+      const state = !u.grid ? "" : !tryParse(u.grid) ? `<span class="hint bad">Grid not readable</span>` : st ? (st.onNet ? `<span class="hint">${i === 0 ? "Net control" : `On the net via ${esc(st.via)} (${fmt(st.linkDb, 0)} dB)`}</span>` : `<span class="hint bad">Can't reach the net: needs a retrans or a unit in between</span>`) : "";
+      return `<div class="unit">
+      <div class="u"><input type="text" aria-label="${side} station ${i + 1} name" data-side="${side}" data-u="${i}" data-f="name" value="${esc(u.name)}">
+      <input type="text" aria-label="${side} station ${i + 1} grid" data-side="${side}" data-u="${i}" data-f="grid" value="${esc(u.grid)}" class="${u.grid && !tryParse(u.grid) ? "bad" : ""}">
+      <button type="button" class="small" data-side="${side}" data-del="${i}" aria-label="Remove ${side} station ${i + 1}">✕</button></div>
+      <div class="u2"><select aria-label="${side} station ${i + 1} radio" data-side="${side}" data-u="${i}" data-f="radio">${radios.map((r) => `<option value="${r.id}" ${(u.radio ?? radios[0].id) === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select>
+      <label class="ck"><input type="checkbox" data-side="${side}" data-u="${i}" data-f="retrans" ${u.retrans ? "checked" : ""}> Retrans</label></div>
+      ${state}</div>`;
+    })
+    .join("")}</div>`;
+}
+
 function renderHits(): string {
   if (!hits.length) return "";
   return hits
     .map(
       (h, i) => `<li><code>${esc(h.text)}</code> <span class="note">${h.kind === "mgrs" ? "MGRS" : "lat/long"}${h.role !== "unknown" ? `, looks like the ${h.role.toUpperCase()} corner` : ""}</span>
       <span class="ctx">…${esc(h.before.slice(-50))}</span>
-      <span class="row" style="margin-top:4px"><button type="button" class="small" data-hit="${i}" data-as="nw">Use as NW</button><button type="button" class="small" data-hit="${i}" data-as="se">Use as SE</button><button type="button" class="small" data-hit="${i}" data-as="unit">Add as unit</button><button type="button" class="small" data-hit="${i}" data-as="show">Show</button></span></li>`,
+      <span class="row" style="margin-top:4px"><button type="button" class="small" data-hit="${i}" data-as="nw">Use as NW</button><button type="button" class="small" data-hit="${i}" data-as="se">Use as SE</button><button type="button" class="small" data-hit="${i}" data-as="unit">Friendly station</button><button type="button" class="small" data-hit="${i}" data-as="enemy">Enemy station</button><button type="button" class="small" data-hit="${i}" data-as="show">Show</button></span></li>`,
     )
     .join("");
 }
@@ -205,7 +226,8 @@ function wirePanel() {
       const h = hits[Number(b.dataset.hit)];
       if (b.dataset.as === "nw") scenario.ao.nw = h.text;
       else if (b.dataset.as === "se") scenario.ao.se = h.text;
-      else if (b.dataset.as === "unit") scenario.friendlyUnits.push({ name: `Unit ${scenario.friendlyUnits.length + 1}`, grid: h.text });
+      else if (b.dataset.as === "unit") scenario.friendlyUnits.push({ name: nameFrom(h.before) || `Unit ${scenario.friendlyUnits.length + 1}`, grid: h.text });
+      else if (b.dataset.as === "enemy") scenario.enemyUnits.push({ name: nameFrom(h.before) || `Enemy ${scenario.enemyUnits.length + 1}`, grid: h.text });
       else {
         map.flyTo({ center: h.lonLat, zoom: 11 });
         return;
@@ -214,27 +236,28 @@ function wirePanel() {
       renderPanel();
     };
   });
-  document.querySelectorAll<HTMLInputElement>("[data-u]").forEach((el) => {
+  document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-u]").forEach((el) => {
     el.addEventListener("change", () => {
-      const u = scenario.friendlyUnits[Number(el.dataset.u)];
-      (u as unknown as Record<string, string>)[el.dataset.f!] = el.value.trim();
-      store();
-      renderPanel();
+      const u = unitsOf(el.dataset.side as Side)[Number(el.dataset.u)] as unknown as Record<string, unknown>;
+      u[el.dataset.f!] = el instanceof HTMLInputElement && el.type === "checkbox" ? el.checked : el.value.trim();
+      unitsChanged();
     });
   });
   document.querySelectorAll<HTMLButtonElement>("[data-del]").forEach((b) => {
     b.onclick = () => {
-      scenario.friendlyUnits.splice(Number(b.dataset.del), 1);
+      unitsOf(b.dataset.side as Side).splice(Number(b.dataset.del), 1);
+      unitsChanged();
+    };
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-add]").forEach((b) => {
+    b.onclick = () => {
+      const side = b.dataset.add as Side;
+      unitsOf(side).push({ name: side === "friendly" ? `Unit ${scenario.friendlyUnits.length + 1}` : `Enemy ${scenario.enemyUnits.length + 1}`, grid: "" });
       store();
       renderPanel();
     };
   });
-  $("b-addunit").onclick = () => {
-    scenario.friendlyUnits.push({ name: `Unit ${scenario.friendlyUnits.length + 1}`, grid: "" });
-    store();
-    renderPanel();
-  };
-  $("b-run").onclick = run;
+  $("b-run").onclick = () => run("all");
   $("b-save").onclick = () => download(`${fileSafe(scenario.name)}.ems-mcoo.json`, JSON.stringify({ _banner: BANNER, ...scenario }, null, 2), "application/json");
   $("b-load").onclick = () => $("f-file").click();
   ($("f-file") as HTMLInputElement).onchange = async (e) => {
@@ -277,6 +300,24 @@ function wirePanel() {
   };
 }
 
+/** A unit name from the words just before a grid ("2d Bn CP vic 18S ..."), or "". */
+function nameFrom(before: string): string {
+  const m = before.match(/([A-Z0-9][\w/ .-]{1,40}?)\s*(?:vic\.?|vicinity|at|located at|loc|grid|IVO|in vicinity of)?\s*[:,(]?\s*$/i);
+  const t = (m?.[1] ?? "").replace(/^.*[.;]\s*/, "").trim();
+  return t.length >= 2 && t.length <= 40 ? t : "";
+}
+
+let commsTimer = 0;
+/** Units changed: save, redraw, and if terrain is already loaded, re-run the comms step only. */
+function unitsChanged() {
+  store();
+  renderPanel();
+  if (result && !running) {
+    clearTimeout(commsTimer);
+    commsTimer = window.setTimeout(() => run("comms"), 400);
+  }
+}
+
 function confirmReset(): boolean {
   const b = $("b-new");
   if (b.dataset.armed) return true;
@@ -296,7 +337,9 @@ function clamp(n: number, lo: number, hi: number, dflt: number) {
 }
 
 // ---------------------------------------------------------------- status bar
-const STAGE_TEXT: Record<Stage, string> = {
+const STAGE_TEXT: Record<WorkerStage, string> = {
+  friendly: "Working out friendly VHF coverage",
+  enemy: "Working out enemy VHF coverage",
   ao: "Building the AO",
   tiles: "Downloading open elevation tiles",
   grid: "Building the terrain grid",
@@ -310,16 +353,15 @@ function setStatus(text: string, err = false, frac?: number) {
 
 // ---------------------------------------------------------------- run
 let worker: Worker | null = null;
-function run() {
+function run(kind: "all" | "comms" = "all") {
   const { ao } = currentAo();
   if (!ao || running) return;
   running = true;
-  clearResult();
+  if (kind === "all") clearResult();
   renderPanel();
-  worker?.terminate();
-  worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+  worker ??= new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
   const t0 = performance.now();
-  const weights: Record<Stage, [number, number]> = { ao: [0, 0.02], tiles: [0.02, 0.4], grid: [0.42, 0.18], terrain: [0.6, 0.4] };
+  const weights: Record<WorkerStage, [number, number]> = { ao: [0, 0.02], tiles: [0.02, 0.3], grid: [0.32, 0.13], terrain: [0.45, 0.25], friendly: [0.7, 0.15], enemy: [0.85, 0.15] };
   worker.onmessage = (e: MessageEvent<WorkerMessage>) => {
     const m = e.data;
     if (m.type === "progress") {
@@ -334,7 +376,7 @@ function run() {
       result = m.result;
       const g = m.result.grid;
       grid = new Grid({ zone: g.zone, north: g.north }, g.x0, g.y0, g.nx, g.ny, g.cell, m.result.Z);
-      setStatus(`Done in ${((performance.now() - t0) / 1000).toFixed(1)} s: ${fmt(g.nx * g.ny)} cells at ${g.cell} m from ${m.result.tilesFetched} elevation tiles.`);
+      setStatus(kind === "all" ? `Done in ${((performance.now() - t0) / 1000).toFixed(1)} s: ${fmt(g.nx * g.ny)} cells at ${g.cell} m from ${m.result.tilesFetched} elevation tiles.` : `Coverage updated in ${((performance.now() - t0) / 1000).toFixed(1)} s.`);
       renderPanel();
       renderResults();
       drawResult();
@@ -342,16 +384,18 @@ function run() {
   };
   worker.onerror = (e) => {
     running = false;
+    worker?.terminate();
+    worker = null;
     setStatus(`The analysis stopped: ${e.message || "unknown error"}`, true);
     renderPanel();
   };
-  worker.postMessage({ scenario: JSON.parse(JSON.stringify(scenario)) });
+  worker.postMessage({ scenario: JSON.parse(JSON.stringify(scenario)), kind });
 }
 
 function clearResult() {
   result = null;
   grid = null;
-  for (const id of ["dead", "coverage"]) {
+  for (const id of ["dead", "coverage", "comms", "commsDead"]) {
     if (map.getLayer(id)) map.removeLayer(id);
     if (map.getSource(id)) map.removeSource(id);
   }
@@ -370,34 +414,79 @@ function renderResults() {
   const el = $("results");
   if (!result || !grid) {
     el.innerHTML = `<h2>Results</h2>
-    <p class="note">Enter the AO corners and press <b>Run terrain analysis</b>. This phase finds:</p>
+    <p class="note">Enter the AO corners and your stations, then press <b>Run the analysis</b>. It finds:</p>
     <ul class="note">
-      <li><b>High and low points</b> across the AO.</li>
-      <li><b>Dead zones</b>: draws and valleys where a radio's horizon is raised in most directions.</li>
-      <li><b>EMS key terrain</b>: hilltops and ridgelines ranked by how much of the AO a mast there can see.</li>
+      <li><b>Where each side can talk on VHF</b> from where its stations sit: friendly in green, enemy in red.</li>
+      <li><b>Comms dead zones</b>: AO ground no station on the net can reach. A ridge blocks the net until a retrans or a unit sits where both sides can reach it.</li>
+      <li><b>Retrans sites</b> on key terrain that would close the biggest gaps.</li>
+      <li><b>EMS key terrain</b>, high and low points.</li>
     </ul>
-    <p class="note">Friendly coverage (green), enemy positions and jamming (red) come in the next phases.</p>`;
+    <p class="note">Jamming on both overlays, other bands and likely enemy positions come in the next phases.</p>`;
     return;
   }
   const t = result.terrain;
   const k = scenario.keyTerrain;
+  const c = result.comms[view];
+  const net = c.net;
+  const sideWord = view === "friendly" ? "we" : "the enemy";
+  const units = unitsOf(view);
   el.innerHTML = `<h2>Results</h2>
+  <div class="seg" role="group" aria-label="View">
+    <button type="button" data-view="friendly" aria-pressed="${view === "friendly"}" class="${view === "friendly" ? "on-f" : ""}">Friendly view</button>
+    <button type="button" data-view="enemy" aria-pressed="${view === "enemy"}" class="${view === "enemy" ? "on-e" : ""}">Enemy view</button>
+  </div>
+  <label for="s-band">Band</label>
+  <select id="s-band"><option value="VHF" selected>VHF (30–88 MHz combat net radio)</option><option disabled>HF, UHF, SATCOM, GPS: coming in the next phases</option></select>
+  <label for="s-field">Radio carried in the field</label>
+  <select id="s-field">${RADIOS.filter((r) => r.side === view && r.antennaM < 10).map((r) => `<option value="${r.id}" ${(view === "friendly" ? scenario.comms.friendlyField : scenario.comms.enemyField) === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select>
+
+  ${
+    !c.placed.length
+      ? `<p class="notice">No ${view} stations with readable grids yet. Add them on the left; coverage updates by itself.</p>`
+      : `<div class="big">
+    <div><b class="${view === "friendly" ? "tf" : "te"}">${fmt(net.talkPct, 1)}%</b><span>of the AO where ${sideWord} can talk on the net (${fmt(net.talkKm2)} km²)</span></div>
+    <div><b>${fmt(net.deadKm2)}</b><span>km² of comms dead zones: no station on the net reaches</span></div>
+  </div>
+  <div class="scroll"><table>
+    <thead><tr><th>Station</th><th>Link to the net</th><th class="num">Reaches (km²)</th></tr></thead>
+    <tbody>${net.stations
+      .map((st, n) => {
+        const link = n === 0 ? "Net control" : st.onNet ? `Via ${esc(st.via)}, ${fmt(st.linkDb)} dB${st.hops > 1 ? `, ${st.hops} hops` : ""}` : `<b class="bad">No link</b>: blocked by terrain or range`;
+        return `<tr><td>${esc(st.name)}${st.retrans ? " <span class='note'>(RTX)</span>" : ""}</td><td>${link}</td><td class="num">${fmt(st.coverKm2)}</td></tr>`;
+      })
+      .join("")}</tbody>
+  </table></div>
+  <h3>Recommended retrans sites</h3>
+  ${
+    c.retrans.length
+      ? `<p class="note">Key terrain sites that link to the net and add the most AO coverage, with a mast-mounted ${view === "friendly" ? "retrans" : "R-168-25UE"}.</p>
+    <div class="scroll"><table><thead><tr><th>Site</th><th>Grid (MGRS)</th><th class="num">Adds (km²)</th><th>Links to</th><th></th></tr></thead><tbody>${c.retrans
+      .map((r, i) => `<tr><td><b>${r.siteId}</b></td><td>${esc(mgrsOf(ptLL(r)))}</td><td class="num">${fmt(r.gainKm2)}</td><td>${esc(r.linksTo)} (${fmt(r.linkDb)} dB)</td><td><button type="button" class="small" data-rtx="${i}">Add</button></td></tr>`)
+      .join("")}</tbody></table></div>`
+      : `<p class="note">No screened key terrain site both links to the net and adds coverage.</p>`
+  }`
+  }
+
+  <h3>Terrain</h3>
   <div class="big">
     <div><b>${fmt(result.ao.areaKm2)}</b><span>km² in the AO</span></div>
     <div><b>${fmt(t.zMin)}–${fmt(t.zMax)} m</b><span>elevation range on the grid</span></div>
-    <div><b>${fmt(t.deadZoneKm2)}</b><span>km² of dead zones (${fmt(t.deadZonePct, 1)}% of the AO)</span></div>
+    <div><b>${fmt(t.deadZoneKm2)}</b><span>km² of masked ground: draws and valleys (${fmt(t.deadZonePct, 1)}% of the AO)</span></div>
     <div><b>${fmt(100 - t.uncoveredPct, 1)}%</b><span>of the AO seen from at least one screened hilltop</span></div>
   </div>
   <p class="note">Mean AO elevation ${fmt(t.zMeanAo)} m; ${fmt(t.waterPctAo, 1)}% of the AO is water or sea level.</p>
 
   <h3>Map layers</h3>
   <div class="layers">
-    ${layerBox("dead", "Dead zones (masked ground)", "#3b2a5a")}
+    ${layerBox("comms", view === "friendly" ? "Where we can talk (green, darker = stronger)" : "Where the enemy can talk (red, darker = stronger)", view === "friendly" ? "#1b7837" : "#b2182b")}
+    ${layerBox("commsDead", "Comms dead zones: no station on the net reaches", "#4d4d4d")}
+    ${layerBox("units", "Friendly stations", "#80b4ff")}
+    ${layerBox("enemies", "Enemy stations", "#d7263d")}
+    ${layerBox("dead", "Masked ground (terrain only)", "#3b2a5a")}
     ${layerBox("coverage", "Key-terrain coverage (darker = seen from more hilltops)", "#2166ac")}
     ${layerBox("kt", `EMS key terrain K1–K${t.keyTerrain.length}`, "#ffffff")}
     ${layerBox("highs", "High points", "#f4e3c1")}
     ${layerBox("lows", "Low points", "#1f78b4")}
-    ${layerBox("units", "Friendly units", "#80b4ff")}
     ${layerBox("hillshade", "Hillshade", "#9a9a9a")}
   </div>
 
@@ -421,10 +510,30 @@ function renderResults() {
     <li>Dead zones: a ${k.rxM} m antenna's horizon is above ${DEAD_ZONE_ANGLE_DEG}° in at least 12 of 16 directions within 5 km. Finer grids show more small draws.</li>
     <li>Planning grade. Confirm sites with a map reconnaissance and a site survey.</li>
   </ul>`;
-  el.querySelectorAll<HTMLInputElement>("[data-layer]").forEach((c) => {
-    c.onchange = () => {
-      (layersOn as Record<string, boolean>)[c.dataset.layer!] = c.checked;
+  el.querySelectorAll<HTMLInputElement>("[data-layer]").forEach((cb) => {
+    cb.onchange = () => {
+      (layersOn as Record<string, boolean>)[cb.dataset.layer!] = cb.checked;
       applyLayers();
+    };
+  });
+  el.querySelectorAll<HTMLButtonElement>("[data-view]").forEach((b) => {
+    b.onclick = () => {
+      view = b.dataset.view as Side;
+      renderResults();
+      drawComms();
+    };
+  });
+  ($("s-field") as HTMLSelectElement).onchange = (e) => {
+    const v = (e.target as HTMLSelectElement).value;
+    if (view === "friendly") scenario.comms.friendlyField = v;
+    else scenario.comms.enemyField = v;
+    unitsChanged();
+  };
+  el.querySelectorAll<HTMLButtonElement>("[data-rtx]").forEach((b) => {
+    b.onclick = () => {
+      const r = c.retrans[Number(b.dataset.rtx)];
+      units.push({ name: `RTX at ${r.siteId}`, grid: mgrsOf(ptLL(r)), radio: view === "friendly" ? "vhf-mast" : "r168-25ue-mast", retrans: true });
+      unitsChanged();
     };
   });
   el.querySelectorAll<HTMLTableRowElement>("[data-fly]").forEach((r) => {
@@ -509,16 +618,19 @@ map.on("click", (e) => {
   const g = mgrsOf(ll);
   const div = document.createElement("div");
   div.innerHTML = `<b>${esc(g)}</b><br><span style="color:#555">${ll[1].toFixed(5)}, ${ll[0].toFixed(5)}</span>
-    <div class="row" style="margin-top:6px"><button type="button" class="small" data-c="nw">Set NW corner</button><button type="button" class="small" data-c="se">Set SE corner</button><button type="button" class="small" data-c="unit">Add unit here</button></div>`;
+    <div class="row" style="margin-top:6px"><button type="button" class="small" data-c="nw">Set NW corner</button><button type="button" class="small" data-c="se">Set SE corner</button><button type="button" class="small" data-c="unit">Friendly station</button><button type="button" class="small" data-c="enemy">Enemy station</button></div>`;
   const pop = new maplibregl.Popup({ closeButton: true, maxWidth: "320px" }).setLngLat(e.lngLat).setDOMContent(div).addTo(map);
   div.querySelectorAll<HTMLButtonElement>("[data-c]").forEach((b) => {
     b.onclick = () => {
       if (b.dataset.c === "nw") scenario.ao.nw = g;
       else if (b.dataset.c === "se") scenario.ao.se = g;
-      else scenario.friendlyUnits.push({ name: `Unit ${scenario.friendlyUnits.length + 1}`, grid: g });
-      store();
-      renderPanel();
+      else if (b.dataset.c === "unit") scenario.friendlyUnits.push({ name: `Unit ${scenario.friendlyUnits.length + 1}`, grid: g });
+      else scenario.enemyUnits.push({ name: `Enemy ${scenario.enemyUnits.length + 1}`, grid: g });
       pop.remove();
+      if (b.dataset.c === "nw" || b.dataset.c === "se") {
+        store();
+        renderPanel();
+      } else unitsChanged();
     };
   });
 });
@@ -556,10 +668,33 @@ function addMarker(group: string, ll: LonLat, cls: string, label: string, popupH
 
 function drawUnits() {
   clearMarkers("units");
-  for (const u of scenario.friendlyUnits) {
-    const ll = tryParse(u.grid);
-    if (ll) addMarker("units", ll, "mk-unit", "", `<b>${esc(u.name)}</b><br>${esc(mgrsOf(ll))}`);
+  clearMarkers("enemies");
+  for (const side of ["friendly", "enemy"] as const) {
+    unitsOf(side).forEach((u, i) => {
+      const ll = tryParse(u.grid);
+      if (!ll) return;
+      const radio = RADIOS.find((r) => r.id === u.radio)?.name ?? "";
+      const cls = `${side === "friendly" ? "mk-unit" : "mk-enemy"}${u.retrans ? " rtx" : ""}`;
+      addMarker(side === "friendly" ? "units" : "enemies", ll, cls, i === 0 ? "NC" : u.retrans ? "R" : "", `<b>${esc(u.name)}</b>${i === 0 ? " (net control)" : ""}<br>${esc(mgrsOf(ll))}<br>${esc(radio)}`);
+    });
   }
+}
+
+/** Green (friendly) or red (enemy) coverage for the current view, and the comms dead zones under it. */
+function drawComms() {
+  if (!mapReady || !result || !grid) return;
+  const net = result.comms[view].net;
+  const mask = result.mask;
+  const base: [number, number, number] = view === "friendly" ? [27, 120, 55] : [178, 24, 43];
+  rasterLayer("comms", (k) => {
+    const m = net.margin[k];
+    if (!mask[k] || !(m >= 0)) return null;
+    const a = m >= 20 ? 215 : m >= 10 ? 165 : 110;
+    return [base[0], base[1], base[2], a];
+  }, 0.85);
+  const anyStation = result.comms[view].placed.length > 0;
+  rasterLayer("commsDead", (k) => (anyStation && mask[k] && !(net.margin[k] >= 0) ? (net.isolated[k] ? [140, 140, 140, 150] : [60, 60, 60, 120]) : null), 0.7);
+  applyLayers();
 }
 
 /** Paint a per-cell array into an image laid over the grid's footprint. */
@@ -597,6 +732,7 @@ function drawResult() {
     return [33, 102, 172, a];
   }, 0.75);
   rasterLayer("dead", (k) => (mask[k] && t.dead[k] ? [59, 42, 90, 210] : null), 0.8);
+  drawComms();
   clearMarkers("kt");
   clearMarkers("highs");
   clearMarkers("lows");
@@ -617,10 +753,10 @@ function drawResult() {
 
 function applyLayers() {
   if (!mapReady) return;
-  for (const id of ["dead", "coverage", "hillshade"] as const) {
+  for (const id of ["comms", "commsDead", "dead", "coverage", "hillshade"] as const) {
     if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", layersOn[id] ? "visible" : "none");
   }
-  for (const g of ["kt", "highs", "lows", "units"] as const) {
+  for (const g of ["kt", "highs", "lows", "units", "enemies"] as const) {
     for (const m of markers[g] ?? []) {
       if (layersOn[g]) m.addTo(map);
       else m.remove();

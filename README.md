@@ -12,7 +12,7 @@ service, and nothing the student enters is sent anywhere. The only downloads are
 | Phase | Scope | State |
 | --- | --- | --- |
 | 1 | Orders intake and grid finder, AO from NW and SE corners, terrain from open elevation, high and low points, dead zones, EMS key terrain | Built |
-| 2 | Friendly communications (green) on every band, recommended radio and retrans sites | Next |
+| 2 | Friendly (green) and enemy (red) VHF views from the stations entered, comms dead zones, recommended retrans sites | VHF built; HF, UHF, SATCOM, GNSS next |
 | 3 | Likely enemy positions, enemy communications (red), jamming and DF on both overlays | Planned |
 | 4 | Brief mode, exports, offline package, glossary, public release | Planned |
 
@@ -27,6 +27,11 @@ service, and nothing the student enters is sent anywhere. The only downloads are
    - dead zones: masked ground such as draws and valleys, where a 2 m antenna's horizon is above 1.5° in at least
      12 of 16 directions within 5 km;
    - EMS key terrain: hilltops and ridgelines ranked by how much of the AO a 10 m mast there can see, out to 30 km.
+4. **Stations and VHF.** Enter friendly stations (the first is net control) and fictional enemy stations with their
+   radios. *Friendly view* shows in green where a radio in the field can talk to a station that is on the net;
+   *Enemy view* shows the same for the enemy in red. Grey is comms dead zones. A station only joins the net if a chain
+   of links reaches net control, so a unit behind a ridge stays off the net until a retrans or another unit sits where
+   both sides can be reached. The tool recommends retrans sites from the key terrain; *Add* puts one on the net.
 
 Save the scenario as a file to hand it in or share it, and open it again later. *Load the example exercise* fills in a
 small fictional AO to try.
@@ -39,6 +44,11 @@ small fictional AO to try.
 - Line of sight: rays cast every grid cell around the antenna on an effective 4/3 earth; a cell is in sight when no
   intermediate terrain rises above the straight line between the two antennas. This is the same geometric test the
   planning cell's earlier Python tool used.
+- VHF links (default band): basic loss is the larger of free space (ITU-R P.525) and plane earth, plus the terrain
+  diffraction loss above that of a smooth earth (ITU-R P.526 single knife edge on the worst obstruction). Antenna
+  heights count above the average terrain along the path, so a hilltop site gets its height advantage. Noise is
+  ITU-R P.372 rural man-made noise; a link closes with 10 dB SNR and a 6 dB fade margin, both ends' budgets
+  considered. Radio values and their sources are in `src/core/radio.ts`.
 - Grid spacing: "auto" keeps the grid near 600,000 cells (about 90 m for a small AO, 400 m for 45,000 km²).
 
 ## Checks
