@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EMS MCOO Planner</title>
+    <meta name="description" content="Electromagnetic spectrum MCOO planning tool for Expeditionary Warfare School exercises. Runs in your browser: no login, no AI, nothing sent to a server." />
+  </head>
+  <body>
+    <div class="cls" role="note">UNCLASSIFIED // EWS EXERCISE USE ONLY</div>
+    <header>
+      <h1>EMS MCOO Planner</h1>
+      <p>Where we can talk, where the enemy can talk, and where each side can jam the other. Fictional exercise data only.</p>
+    </header>
+    <main>
+      <aside id="panel" aria-label="Planning steps"></aside>
+      <div class="stage">
+        <div class="status" id="status" aria-live="polite"></div>
+        <div class="mapwrap"><div id="map" role="region" aria-label="Map"></div></div>
+      </div>
+      <section class="info" id="results" aria-label="Results"></section>
+    </main>
+    <div class="cls" role="note">UNCLASSIFIED // EWS EXERCISE USE ONLY</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

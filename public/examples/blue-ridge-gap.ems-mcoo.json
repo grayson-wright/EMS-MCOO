@@ -1,0 +1,38 @@
+{
+  "_banner": "UNCLASSIFIED // EWS EXERCISE USE ONLY",
+  "schema": "ems-mcoo/scenario@1",
+  "name": "Example: Exercise BLUE RIDGE GAP (fictional)",
+  "dtg": "050600Z JAN 27",
+  "ordersText": "1. SITUATION. a. Area of Operations. AO GAP is bounded by the northwest corner 18S TK 4743 0972 and the southeast corner 18S UJ 1016 4682. b. Enemy forces (fictional) hold South Mountain and the Catoctin ridge west of the Monocacy River.\n3. EXECUTION. 1st Bn CP vic 18S TJ 9512 6608. 2d Bn CP vic 18S UJ 0175 5592. Regimental Main vic 18S UJ 0725 6911.",
+  "ao": {
+    "nw": "18S TK 4743 0972",
+    "se": "18S UJ 1016 4682"
+  },
+  "terrain": {
+    "cellM": "auto",
+    "marginKm": 5
+  },
+  "keyTerrain": {
+    "count": 8,
+    "pool": 25,
+    "mastM": 10,
+    "rxM": 2,
+    "rangeKm": 30,
+    "k": 1.3333333333333333
+  },
+  "friendlyUnits": [
+    {
+      "name": "1st Bn CP",
+      "grid": "18S TJ 9512 6608"
+    },
+    {
+      "name": "2d Bn CP",
+      "grid": "18S UJ 0175 5592"
+    },
+    {
+      "name": "Regt Main",
+      "grid": "18S UJ 0725 6911"
+    }
+  ],
+  "enemyNotes": "Fictional opposing force holds South Mountain and the Catoctin ridge west of the Monocacy River."
+}

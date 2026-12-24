@@ -1,3 +1,73 @@
 # EMS MCOO Planner
 
-**UNCLASSIFIED // EWS EXERCISE USE ONLY.** Browser-based electromagnetic spectrum MCOO planning tool for Expeditionary Warfare School exercises. Work in progress.
+**UNCLASSIFIED // EWS EXERCISE USE ONLY.** Fictional exercise data only.
+
+A browser tool for Expeditionary Warfare School students to build an electromagnetic spectrum modified combined
+obstacle overlay (EMS MCOO): where friendly forces can communicate (green), where the enemy can communicate (red), and
+where each side can jam the other. It runs entirely in the student's browser. There is no login, no account and no AI
+service, and nothing the student enters is sent anywhere. The only downloads are open map and elevation tiles.
+
+## Status
+
+| Phase | Scope | State |
+| --- | --- | --- |
+| 1 | Orders intake and grid finder, AO from NW and SE corners, terrain from open elevation, high and low points, dead zones, EMS key terrain | Built |
+| 2 | Friendly communications (green) on every band, recommended radio and retrans sites | Next |
+| 3 | Likely enemy positions, enemy communications (red), jamming and DF on both overlays | Planned |
+| 4 | Brief mode, exports, offline package, glossary, public release | Planned |
+
+## Using it
+
+1. **Orders.** Paste the order text and press *Find grids*, or type the grids yourself. Each grid found can be used as
+   the NW corner, the SE corner or a friendly unit. You can also click the map to read a grid.
+2. **Area of operations.** The NW and SE corners (MGRS or lat/long) give the AO rectangle, its size in km², the UTM
+   zone and the analysis grid spacing.
+3. **Terrain and key terrain.** *Run terrain analysis* downloads open elevation for the AO plus a margin and finds:
+   - high points and low points;
+   - dead zones: masked ground such as draws and valleys, where a 2 m antenna's horizon is above 1.5° in at least
+     12 of 16 directions within 5 km;
+   - EMS key terrain: hilltops and ridgelines ranked by how much of the AO a 10 m mast there can see, out to 30 km.
+
+Save the scenario as a file to hand it in or share it, and open it again later. *Load the example exercise* fills in a
+small fictional AO to try.
+
+## Method notes
+
+- Elevation: [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Terrarium encoding, SRTM-derived and
+  other open sources), no key needed. Bare earth: trees and buildings are not modelled. Sea and bathymetry are set to
+  0 m, and isolated spikes more than 60 m above their neighbourhood median are removed.
+- Line of sight: rays cast every grid cell around the antenna on an effective 4/3 earth; a cell is in sight when no
+  intermediate terrain rises above the straight line between the two antennas. This is the same geometric test the
+  planning cell's earlier Python tool used.
+- Grid spacing: "auto" keeps the grid near 600,000 cells (about 90 m for a small AO, 400 m for 45,000 km²).
+
+## Checks
+
+```sh
+npm ci
+npm test                 # unit tests
+npm run regress:bullrun  # rerun the planning cell's BULLRUN_COAST v1 AO and compare (needs internet)
+```
+
+The BULLRUN_COAST regression (Bull Run Mountains to the Chesapeake, 400 m cells) gives an AO of 45,518 km² against the
+earlier 45,502 km² (0.03%), and every earlier K1 to K8 site has a new top-12 site on the same high ground (within
+4 km, the peak spacing) with a seen area within 20%. With the earlier tool's exact grid alignment, 8 of 8 land within
+1.6 km. The earlier K6 and K7 both match the new K9, and the new K9 ranks ninth.
+
+## Development
+
+```sh
+npm ci
+npm run dev       # http://localhost:5173/ems-mcoo/
+npm run build     # static site in dist/
+```
+
+Code layout: `src/core/` is the analysis in plain TypeScript (runs in a Web Worker and in Node); `src/main.ts` is the
+page; `src/worker.ts` runs the analysis off the main thread.
+
+## Rules for this public repository
+
+Every value in this repository must already be public. No classified, CUI, FOUO or distribution-limited material; no
+real friendly frequencies, COMSEC, call signs or unit locations; no real current enemy positions. Threat and radio
+values come from the planning cell's work first, then ODIN Worldwide Equipment Guide content approved for public
+release, each with its source cited. See `AGENTS.md`.

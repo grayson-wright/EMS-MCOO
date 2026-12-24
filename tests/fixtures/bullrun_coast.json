@@ -1,0 +1,20 @@
+{
+  "_note": "UNCLASSIFIED // EWS EXERCISE USE ONLY. Fictional EWS exercise. Inputs and expected key terrain from the planning cell's BULLRUN_COAST v1 run (15 Dec 2026): 400 m cells, 5 km margin, Terrarium z10 SRTM-derived terrain, 10 m mast, 3 m receivers, 30 km screen, 25 peaks screened.",
+  "aoPolygon": ["18S TK 6428 0029", "18S UJ 9457 9740", "18S VJ 0633 7727", "18S UJ 8974 5861", "18S UJ 7565 3995", "18S UJ 7876 1770", "18S UH 6695 8459", "18S UH 7949 5109", "18S UH 8416 1107", "18S UG 9095 9322", "18S UG 8612 6221", "18S UG 8744 2890", "18S UF 8432 9566", "18S VF 1183 8756", "18S VF 2213 4530", "18S TF 5382 4736"],
+  "cellM": 400,
+  "marginKm": 5,
+  "keyTerrain": { "count": 8, "pool": 25, "mastM": 10, "rxM": 3, "rangeKm": 30, "k": 1.3333 },
+  "expected": {
+    "aoKm2": 45502.4,
+    "keyTerrain": [
+      { "id": "K1", "mgrs": "18S TJ 67624 08705", "z": 373, "seenKm2": 1398.88 },
+      { "id": "K2", "mgrs": "18S TJ 85224 74705", "z": 518, "seenKm2": 1317.92 },
+      { "id": "K3", "mgrs": "18S TJ 73624 69905", "z": 495, "seenKm2": 1025.92 },
+      { "id": "K4", "mgrs": "18S TJ 96424 95905", "z": 433, "seenKm2": 904.16 },
+      { "id": "K5", "mgrs": "18S TJ 68824 64305", "z": 421, "seenKm2": 795.52 },
+      { "id": "K6", "mgrs": "18S TJ 66424 49105", "z": 358, "seenKm2": 742.56 },
+      { "id": "K7", "mgrs": "18S TJ 64824 44305", "z": 349, "seenKm2": 710.72 },
+      { "id": "K8", "mgrs": "18S TJ 88424 91505", "z": 571, "seenKm2": 703.04 }
+    ]
+  }
+}
