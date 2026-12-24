@@ -57,3 +57,34 @@ describe("VHF link model", () => {
     expect(after.talkKm2).toBeGreaterThan(before.talkKm2);
   });
 });
+
+describe("chained retrans", () => {
+  it("puts a retrans on each of two ridges, and the second may link through the first", async () => {
+    const { chainRetrans } = await import("../src/core/radio");
+    // 60 km valley with ridges at 20 km and 40 km.
+    const cell = 200;
+    const nx = 60000 / cell;
+    const ny = 10000 / cell;
+    const g = new Grid({ zone: 18, north: true }, 500000, 4300000, nx, ny, cell, new Float32Array(nx * ny).fill(100));
+    for (let i = 0; i < ny; i++) for (let j = 0; j < nx; j++) {
+      for (const rx of [520000, 540000]) {
+        const d = Math.abs(g.x(j) - rx);
+        if (d < 1500) g.Z[i * nx + j] = Math.max(g.Z[i * nx + j], 100 + 500 * (1 - d / 1500));
+      }
+    }
+    const ao = new Uint8Array(nx * ny).fill(1);
+    const field = radioById("vhf-manpack", "friendly");
+    const st: NetStation[] = [{ name: "NC", x: 505000, y: 4305000, radio: radioById("vhf-vehicle", "friendly"), retrans: false }];
+    const net = analyzeNet(g, ao, "friendly", st, field);
+    const rtx = radioById("vhf-mast", "friendly");
+    const cands = [
+      { x: 520000, y: 4305000, z: 600, id: "K1" },
+      { x: 540000, y: 4305000, z: 600, id: "K2" },
+    ];
+    const plan = chainRetrans(g, ao, net, st, cands, rtx, field);
+    expect(plan.map((p) => p.siteId).sort()).toEqual(["K1", "K2"]);
+    expect(plan.map((p) => p.step)).toEqual([1, 2]);
+    // Step 2 links to net control or to the step 1 retrans, never to a site not yet on the net.
+    expect(["NC", `RTX at ${plan[0].siteId}`]).toContain(plan[1].linksTo);
+  });
+});

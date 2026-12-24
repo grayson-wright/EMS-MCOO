@@ -555,14 +555,15 @@ function renderResults() {
       })
       .join("")}</tbody>
   </table></div>
-  <h3>Recommended retrans sites</h3>
+  <h3>Retrans plan</h3>
   ${
     c.retrans.length
-      ? `<p class="note">Key terrain sites that link to the net and add the most AO coverage, with a mast-mounted ${view === "friendly" ? "retrans" : "R-168-25UE"}.</p>
-    <div class="scroll"><table><thead><tr><th>Site</th><th>Grid (MGRS)</th><th class="num">Adds (km²)</th><th>Links to</th><th></th></tr></thead><tbody>${c.retrans
-      .map((r, i) => `<tr><td><b>${r.siteId}</b></td><td>${esc(mgrsOf(ptLL(r)))}</td><td class="num">${fmt(r.gainKm2)}</td><td>${esc(r.linksTo)} (${fmt(r.linkDb)} dB)</td><td><button type="button" class="small" data-rtx="${i}">Add</button></td></tr>`)
-      .join("")}</tbody></table></div>`
-      : `<p class="note">No screened key terrain site both links to the net and adds coverage.</p>`
+      ? `<p class="note">Sites on key terrain (K) or high points (H), chosen one at a time with a mast-mounted ${view === "friendly" ? "retrans" : "R-168-25UE"}: each links to the net as it stands, including the retrans before it, and adds the most AO coverage. Add them in order.</p>
+    <div class="scroll"><table><thead><tr><th>#</th><th>Site</th><th>Grid (MGRS)</th><th class="num">Adds (km²)</th><th>Links to</th><th></th></tr></thead><tbody>${c.retrans
+      .map((r, i) => `<tr><td>${r.step}</td><td><b>${r.siteId}</b></td><td>${esc(mgrsOf(ptLL(r)))}</td><td class="num">${fmt(r.gainKm2)}</td><td>${esc(r.linksTo)} (${fmt(r.linkDb)} dB)</td><td><button type="button" class="small" data-rtx="${i}">Add</button></td></tr>`)
+      .join("")}</tbody></table></div>
+    ${c.retrans.length > 1 ? `<div class="row"><button type="button" class="small" id="b-rtx-all">Add all ${c.retrans.length}</button></div>` : ""}`
+      : `<p class="note">No hilltop links to the net and adds coverage. Move a station, add one in between, or check the radios.</p>`
   }`
   }
 
@@ -629,13 +630,20 @@ function renderResults() {
     else scenario.comms.enemyField = v;
     unitsChanged();
   };
+  const addRtx = (r: (typeof c.retrans)[number]) => units.push({ name: `RTX at ${r.siteId}`, grid: mgrsOf(ptLL(r)), radio: view === "friendly" ? "vhf-mast" : "r168-25ue-mast", retrans: true });
   el.querySelectorAll<HTMLButtonElement>("[data-rtx]").forEach((b) => {
     b.onclick = () => {
+      // A later step links through the earlier ones, so add those first.
       const r = c.retrans[Number(b.dataset.rtx)];
-      units.push({ name: `RTX at ${r.siteId}`, grid: mgrsOf(ptLL(r)), radio: view === "friendly" ? "vhf-mast" : "r168-25ue-mast", retrans: true });
+      for (const p of c.retrans) if (p.step <= r.step && !units.some((u) => u.name === `RTX at ${p.siteId}`)) addRtx(p);
       unitsChanged();
     };
   });
+  const all = el.querySelector<HTMLButtonElement>("#b-rtx-all");
+  if (all) all.onclick = () => {
+    for (const p of c.retrans) if (!units.some((u) => u.name === `RTX at ${p.siteId}`)) addRtx(p);
+    unitsChanged();
+  };
   el.querySelectorAll<HTMLTableRowElement>("[data-fly]").forEach((r) => {
     r.onclick = () => {
       const s = t.keyTerrain.find((x) => x.id === r.dataset.fly)!;

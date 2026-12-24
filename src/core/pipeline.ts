@@ -60,7 +60,7 @@ export function pointLonLat(grid: Grid, x: number, y: number) {
 
 // ---------------------------------------------------------------------------------------------- comms (VHF)
 
-import { analyzeNet, radioById, recommendRetrans, type NetResult, type NetStation, type RetransCandidate, type Side } from "./radio";
+import { analyzeNet, radioById, chainRetrans, type NetResult, type NetStation, type RetransCandidate, type Side } from "./radio";
 import { toUtm } from "./geo";
 import type { UnitEntry } from "./scenario";
 
@@ -68,7 +68,7 @@ export interface SideComms {
   net: NetResult;
   /** Stations that could be placed (grid read); same order as the scenario's units with a readable grid. */
   placed: { index: number; name: string; x: number; y: number }[];
-  retrans: RetransCandidate[];
+  retrans: (RetransCandidate & { step: number })[];
 }
 
 export interface CommsResult {
@@ -95,14 +95,18 @@ function stationsFor(units: UnitEntry[], side: Side, grid: Grid) {
 
 export function runComms(s: Scenario, p1: Pick<Phase1Result, "grid" | "mask" | "terrain">, progress?: (side: Side, d: number, t: number) => void): CommsResult {
   const k = s.keyTerrain.k;
-  const candidates = p1.terrain.screened.slice(0, 8).map((c) => ({ x: c.x, y: c.y, z: c.z, id: c.id }));
+  // Every screened hilltop, plus the highest points, so a chain can find a relay site that isn't top-ranked on its own.
+  const candidates = p1.terrain.screened.map((c) => ({ x: c.x, y: c.y, z: c.z, id: c.id }));
+  p1.terrain.highPoints.forEach((h, n) => {
+    if (!candidates.some((c) => Math.hypot(c.x - h.x, c.y - h.y) < 2000)) candidates.push({ x: h.x, y: h.y, z: h.z, id: `H${n + 1}` });
+  });
   const one = (side: Side): SideComms => {
     const units = side === "friendly" ? s.friendlyUnits : s.enemyUnits;
     const { placed, stations } = stationsFor(units, side, p1.grid);
     const field = radioById(side === "friendly" ? s.comms.friendlyField : s.comms.enemyField, side);
     const net = analyzeNet(p1.grid, p1.mask, side, stations, field, k, (d, t) => progress?.(side, d, t));
     const rtx = radioById(side === "friendly" ? "vhf-mast" : "r168-25ue-mast", side);
-    const retrans = stations.length ? recommendRetrans(p1.grid, p1.mask, net, stations, candidates, rtx, field, k) : [];
+    const retrans = stations.length ? chainRetrans(p1.grid, p1.mask, net, stations, candidates, rtx, field, k) : [];
     return { net, placed, retrans };
   };
   return { friendly: one("friendly"), enemy: one("enemy") };

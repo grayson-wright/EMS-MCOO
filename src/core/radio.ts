@@ -362,3 +362,59 @@ export function recommendRetrans(grid: Grid, ao: Uint8Array, net: NetResult, sta
   }
   return out.sort((a, b) => b.gainKm2 - a.gainKm2).slice(0, top);
 }
+
+/**
+ * A retrans plan of up to `maxSteps` sites, chosen one at a time: each step takes the candidate that links to the
+ * net as it stands (including retrans already chosen) and adds the most AO coverage. Step 2 can link through step 1,
+ * so a chain can carry the net over two ridges. Stops when no candidate links or adds at least `minGainKm2`.
+ */
+export function chainRetrans(grid: Grid, ao: Uint8Array, net: NetResult, stations: NetStation[], candidates: { x: number; y: number; z: number; id: string }[], rtx: RadioProfile, field: RadioProfile, k = 4 / 3, maxSteps = 3, minGainKm2 = 5): (RetransCandidate & { step: number })[] {
+  const covered = new Uint8Array(grid.nx * grid.ny);
+  for (let i = 0; i < covered.length; i++) covered[i] = ao[i] && net.margin[i] >= 0 ? 1 : 0;
+  const linkable: { name: string; x: number; y: number; radio: RadioProfile }[] = stations.filter((_, n) => net.stations[n].onNet).map((s) => ({ name: s.name, x: s.x, y: s.y, radio: s.radio }));
+  const windows = new Map<string, MarginWindow>();
+  const used = new Set<string>();
+  const out: (RetransCandidate & { step: number })[] = [];
+  const rangeM = (a: RadioProfile, b: RadioProfile) => Math.min(a.maxRangeKm, b.maxRangeKm) * 1000;
+  for (let step = 1; step <= maxSteps; step++) {
+    let best: (RetransCandidate & { step: number }) | null = null;
+    let bestWin: MarginWindow | null = null;
+    for (const c of candidates) {
+      if (used.has(c.id)) continue;
+      let link = -Infinity;
+      let to = "";
+      for (const s of linkable) {
+        if (Math.hypot(c.x - s.x, c.y - s.y) > rangeM(rtx, s.radio)) continue;
+        const m = linkMarginDb(grid, c, rtx.antennaM, s, s.radio.antennaM, rtx.freqMHz, linkBudgetDb(rtx, s.radio), k);
+        if (m > link) [link, to] = [m, s.name];
+      }
+      if (!(link >= 0)) continue;
+      let w = windows.get(c.id);
+      if (!w) {
+        w = coverage(grid, c.x, c.y, rtx.antennaM, field.antennaM, rtx.freqMHz, linkBudgetDb(rtx, field), rangeM(rtx, field), k);
+        windows.set(c.id, w);
+      }
+      let gain = 0;
+      for (let a = 0; a < w.ni; a++) {
+        const row = (w.i0 + a) * grid.nx + w.j0;
+        for (let b = 0; b < w.nj; b++) if (w.m[a * w.nj + b] >= 0 && ao[row + b] && !covered[row + b]) gain++;
+      }
+      const km2 = gain * grid.cellKm2;
+      if (km2 >= minGainKm2 && (!best || km2 > best.gainKm2)) {
+        best = { x: c.x, y: c.y, z: c.z, siteId: c.id, gainKm2: km2, linkDb: link, linksTo: to, step };
+        bestWin = w;
+      }
+    }
+    if (!best || !bestWin) break;
+    out.push(best);
+    used.add(best.siteId);
+    // Nearby candidates (same hilltop) would add nearly nothing now; the gain test drops them on its own.
+    const w = bestWin;
+    for (let a = 0; a < w.ni; a++) {
+      const row = (w.i0 + a) * grid.nx + w.j0;
+      for (let b = 0; b < w.nj; b++) if (w.m[a * w.nj + b] >= 0 && ao[row + b]) covered[row + b] = 1;
+    }
+    linkable.push({ name: `RTX at ${best.siteId}`, x: best.x, y: best.y, radio: rtx });
+  }
+  return out;
+}

@@ -38,7 +38,8 @@ service, and nothing the student enters is sent anywhere. The only downloads are
    radios. *Friendly view* shows in green where a radio in the field can talk to a station that is on the net;
    *Enemy view* shows the same for the enemy in red. Grey is comms dead zones. A station only joins the net if a chain
    of links reaches net control, so a unit behind a ridge stays off the net until a retrans or another unit sits where
-   both sides can be reached. The tool recommends retrans sites from the key terrain; *Add* puts one on the net.
+   both sides can be reached. The tool builds a retrans plan of up to three sites from the key terrain and high points, chosen one at a time so a
+   later retrans can link through an earlier one (over a second ridge); *Add* or *Add all* puts them on the net.
 
 Save the scenario as a file to hand it in or share it, and open it again later. *Load the example exercise* fills in a
 small fictional AO to try.
