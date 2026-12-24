@@ -1,8 +1,8 @@
 import { defineConfig } from "vite";
 
-// GitHub Pages serves the site at https://<user>.github.io/ems-mcoo/, so assets live under /ems-mcoo/.
+// Relative asset paths, so the site works at any address (GitHub Pages, a school server, or opened offline).
 export default defineConfig({
-  base: process.env.BASE_PATH ?? "/ems-mcoo/",
+  base: process.env.BASE_PATH ?? "./",
   worker: { format: "es" },
   build: { target: "es2022", sourcemap: true },
   test: { include: ["tests/**/*.test.ts"] },

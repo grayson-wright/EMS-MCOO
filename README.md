@@ -58,7 +58,7 @@ earlier 45,502 km² (0.03%), and every earlier K1 to K8 site has a new top-12 si
 
 ```sh
 npm ci
-npm run dev       # http://localhost:5173/ems-mcoo/
+npm run dev       # http://localhost:5173/
 npm run build     # static site in dist/
 ```
 
