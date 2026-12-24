@@ -13,13 +13,16 @@ import type { UnitEntry } from "./core/scenario";
 import type { SerializedResult, WorkerMessage, WorkerStage } from "./worker";
 
 // ---------------------------------------------------------------- state
+import { aliasHint, applyReview, readFiles, reviewHtml, startReview, unitChoices, wireReview, type LoadedOrder } from "./orderReview";
+
 const STORE = "ems-mcoo.scenario.v1";
+let loaded: LoadedOrder | null = null;
 let scenario: Scenario = loadStored();
 let hits: GridHit[] = [];
 let result: SerializedResult | null = null;
 let grid: Grid | null = null;
 let running = false;
-const layersOn = { comms: true, commsDead: true, dead: false, coverage: false, kt: true, highs: false, lows: false, units: true, enemies: true, hillshade: true };
+const layersOn = { measures: true, comms: true, commsDead: true, dead: false, coverage: false, kt: true, highs: false, lows: false, units: true, enemies: true, hillshade: true };
 /** Which side's communications the map and results show. */
 let view: Side = "friendly";
 
@@ -91,9 +94,15 @@ function renderPanel() {
   <input id="f-name" type="text" value="${esc(scenario.name)}">
   <label for="f-dtg">Date-time group (optional)</label>
   <input id="f-dtg" type="text" placeholder="241200Z DEC 26" value="${esc(scenario.dtg)}">
-  <label for="f-orders">Paste the order text (optional)</label>
-  <textarea id="f-orders" placeholder="Paste paragraphs 1 and 3 of the order. The grid finder pulls out every grid so you can assign it.">${esc(scenario.ordersText)}</textarea>
-  <div class="row"><button id="b-find" type="button">Find grids in the text</button></div>
+  <label for="f-order-file">Upload the order</label>
+  <input id="f-order-file" type="file" multiple accept=".docx,.pdf,.pptx,.xlsx,.txt,.md,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+  <p class="note">The whole OPORD or FRAGO, with annexes if you like: Word, PDF, PowerPoint, Excel or text. It is read in this browser and never uploaded.</p>
+  <details ${scenario.ordersText && !loaded ? "open" : ""}>
+    <summary>Or paste the text</summary>
+    <textarea id="f-orders" placeholder="Paste the order text here.">${esc((scenario.ordersText ?? "").slice(0, 200000))}</textarea>
+    <div class="row"><button id="b-paste" type="button">Read the pasted text</button><button id="b-find" type="button">Just list the grids</button></div>
+  </details>
+  ${loaded ? orderWhoHtml() : ""}
   <ul class="hits" id="hits">${renderHits()}</ul>
 
   <h2><span class="n">2</span>Area of operations</h2>
@@ -148,6 +157,7 @@ function renderPanel() {
   wirePanel();
   drawAo();
   drawUnits();
+  drawMeasures();
 }
 
 const unitsOf = (side: Side): UnitEntry[] => (side === "friendly" ? scenario.friendlyUnits : scenario.enemyUnits);
@@ -169,6 +179,50 @@ function unitRows(side: Side): string {
       ${state}</div>`;
     })
     .join("")}</div>`;
+}
+
+function orderWhoHtml(): string {
+  const l = loaded!;
+  const o = scenario.orderReader ?? { me: "", aliases: "", gzd: "", files: [] };
+  const { issuer, units } = unitChoices(l.text);
+  const me = o.me || issuer;
+  return `<div class="filebox">
+    <p>${l.summary.map(esc).join("<br>")}</p>
+    ${l.warnings.map((w) => `<p class="warn">${esc(w)}</p>`).join("")}
+    <label for="f-me">Who are you? Your unit as the order writes it</label>
+    <input id="f-me" type="text" list="me-list" value="${esc(me)}" placeholder="e.g. TF Salado, 1/3, 2d Bn">
+    <datalist id="me-list">${units.map((u) => `<option value="${esc(u)}"></option>`).join("")}</datalist>
+    <p class="hint" id="me-hint">${esc(aliasHint(me))}</p>
+    <div class="two">
+      <div><label for="f-aka">Other names (comma separated)</label><input id="f-aka" type="text" value="${esc(o.aliases)}" placeholder="1st Bn, 1ST BN"></div>
+      <div><label for="f-gzd">Grid zone if left off</label><input id="f-gzd" type="text" value="${esc(o.gzd)}" placeholder="from the order"></div>
+    </div>
+    <div class="row"><button type="button" class="pri" id="b-locate">Find the locations</button></div>
+  </div>`;
+}
+
+function openReview() {
+  if (!loaded) return;
+  const o = scenario.orderReader!;
+  startReview(loaded.text, o);
+  showReview();
+}
+
+function showReview() {
+  const el = $("review");
+  el.innerHTML = reviewHtml(loaded!);
+  el.hidden = false;
+  wireReview(el, showReview);
+  $("rv-close").onclick = () => (el.hidden = true);
+  $("rv-apply").onclick = () => {
+    const r = applyReview(scenario);
+    el.hidden = true;
+    clearResult();
+    store();
+    renderPanel();
+    fitAo();
+    setStatus(`${r.aoFrom ? `AO set from ${r.aoFrom}. ` : "No AO set: pick a boundary or corners, or type them in step 2. "}Added ${r.friendly} friendly and ${r.enemy} enemy station${r.enemy === 1 ? "" : "s"} and ${r.measures} control measure${r.measures === 1 ? "" : "s"}. Check the radios in step 2, then run the analysis.`);
+  };
 }
 
 function renderHits(): string {
@@ -207,6 +261,51 @@ function wirePanel() {
   bind("s-range", (v) => (scenario.keyTerrain.rangeKm = clamp(Number(v), 5, 100, 30)));
   bind("s-count", (v) => (scenario.keyTerrain.count = Math.round(clamp(Number(v), 1, 25, 8))));
 
+  ($("f-order-file") as HTMLInputElement).onchange = async (e) => {
+    const files = [...((e.target as HTMLInputElement).files ?? [])];
+    if (!files.length) return;
+    try {
+      loaded = await readFiles(files, (msg) => setStatus(msg));
+      scenario.ordersText = loaded.text.slice(0, 400000);
+      scenario.orderReader = { me: scenario.orderReader?.me ?? "", aliases: scenario.orderReader?.aliases ?? "", gzd: "", files: loaded.files };
+      hits = [];
+      store();
+      renderPanel();
+      setStatus(loaded.text.trim() ? "Read the order. Say which unit you are, then press Find the locations." : "No text could be read from that file.", !loaded.text.trim());
+      ($("f-me") as HTMLInputElement | null)?.focus();
+    } catch (err) {
+      setStatus(`Could not read the file: ${(err as Error).message}`, true);
+    }
+  };
+  $("b-paste").onclick = () => {
+    const text = scenario.ordersText ?? "";
+    if (!text.trim()) return setStatus("Paste the order text first.", true);
+    loaded = { text, files: ["pasted text"], summary: [`Pasted text, ${text.length.toLocaleString("en-US")} characters`], warnings: [] };
+    scenario.orderReader = { me: scenario.orderReader?.me ?? "", aliases: scenario.orderReader?.aliases ?? "", gzd: "", files: loaded.files };
+    hits = [];
+    store();
+    renderPanel();
+    setStatus("Say which unit you are, then press Find the locations.");
+  };
+  if (loaded) {
+    const sync = () => {
+      scenario.orderReader = {
+        me: ($("f-me") as HTMLInputElement).value.trim(),
+        aliases: ($("f-aka") as HTMLInputElement).value,
+        gzd: ($("f-gzd") as HTMLInputElement).value.trim(),
+        files: loaded!.files,
+      };
+      $("me-hint").textContent = aliasHint(scenario.orderReader.me);
+      store();
+    };
+    ["f-me", "f-aka", "f-gzd"].forEach((id) => $(id).addEventListener("input", sync));
+    sync();
+    $("b-locate").onclick = () => {
+      sync();
+      if (!scenario.orderReader!.me) setStatus("Say which unit you are first, so the app can tell your unit and AO from the others.", true);
+      else openReview();
+    };
+  }
   $("b-find").onclick = () => {
     hits = findGrids(scenario.ordersText ?? "");
     if (!hits.length) setStatus("No grids found in that text. Check the format, or type the corners below.");
@@ -482,6 +581,7 @@ function renderResults() {
     ${layerBox("commsDead", "Comms dead zones: no station on the net reaches", "#4d4d4d")}
     ${layerBox("units", "Friendly stations", "#80b4ff")}
     ${layerBox("enemies", "Enemy stations", "#d7263d")}
+    ${layerBox("measures", "Control measures and boundaries from the order", "#6a3d9a")}
     ${layerBox("dead", "Masked ground (terrain only)", "#3b2a5a")}
     ${layerBox("coverage", "Key-terrain coverage (darker = seen from more hilltops)", "#2166ac")}
     ${layerBox("kt", `EMS key terrain K1–K${t.keyTerrain.length}`, "#ffffff")}
@@ -603,8 +703,11 @@ function initMap() {
   mapReady = true;
   map.addSource("ao", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
   map.addLayer({ id: "ao-line", type: "line", source: "ao", paint: { "line-color": "#111", "line-width": 2.5, "line-dasharray": [3, 1.5] } });
+  map.addSource("measures", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addLayer({ id: "measures", type: "line", source: "measures", paint: { "line-color": "#6a3d9a", "line-width": 2, "line-dasharray": [2, 1] } });
   drawAo();
   drawUnits();
+  drawMeasures();
   if (result) drawResult();
   fitAo();
 }
@@ -680,6 +783,20 @@ function drawUnits() {
   }
 }
 
+/** Control measures and other units' boundaries read from the order, in purple, for reference. */
+function drawMeasures() {
+  clearMarkers("measures");
+  const features: { type: "Feature"; properties: Record<string, string>; geometry: { type: "LineString"; coordinates: LonLat[] } }[] = [];
+  for (const m of scenario.measures ?? []) {
+    const pts = m.grids.map(tryParse).filter((p): p is LonLat => !!p);
+    if (!pts.length) continue;
+    if (pts.length > 1) features.push({ type: "Feature", properties: { name: m.name }, geometry: { type: "LineString", coordinates: m.kind === "area" ? [...pts, pts[0]] : pts } });
+    addMarker("measures", pts[0], "mk-cm", "", `<b>${esc(m.name)}</b><br>${esc(m.what ?? "From the order")}${pts.length > 1 ? `, ${pts.length} points` : `<br>${esc(mgrsOf(pts[0]))}`}`);
+  }
+  if (!mapReady) return;
+  (map.getSource("measures") as maplibregl.GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features });
+}
+
 /** Green (friendly) or red (enemy) coverage for the current view, and the comms dead zones under it. */
 function drawComms() {
   if (!mapReady || !result || !grid) return;
@@ -753,10 +870,10 @@ function drawResult() {
 
 function applyLayers() {
   if (!mapReady) return;
-  for (const id of ["comms", "commsDead", "dead", "coverage", "hillshade"] as const) {
+  for (const id of ["comms", "commsDead", "dead", "coverage", "hillshade", "measures"] as const) {
     if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", layersOn[id] ? "visible" : "none");
   }
-  for (const g of ["kt", "highs", "lows", "units", "enemies"] as const) {
+  for (const g of ["kt", "highs", "lows", "units", "enemies", "measures"] as const) {
     for (const m of markers[g] ?? []) {
       if (layersOn[g]) m.addTo(map);
       else m.remove();

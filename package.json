@@ -14,7 +14,8 @@
   },
   "dependencies": {
     "maplibre-gl": "^5.6.0",
-    "mgrs": "^2.1.0"
+    "mgrs": "^2.1.0",
+    "pdfjs-dist": "^5.7.284"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

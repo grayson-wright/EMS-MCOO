@@ -18,8 +18,15 @@ service, and nothing the student enters is sent anywhere. The only downloads are
 
 ## Using it
 
-1. **Orders.** Paste the order text and press *Find grids*, or type the grids yourself. Each grid found can be used as
-   the NW corner, the SE corner or a friendly unit. You can also click the map to read a grid.
+1. **Orders.** Upload the whole order (OPORD, FRAGO, annexes; several files at once is fine) as Word, PDF,
+   PowerPoint, Excel or text, or paste it. The file is read in the browser and never uploaded. Say which unit you are
+   as the order writes it ("TF Salado", "1/3"), then *Find the locations*. The reader rebuilds the paragraph outline,
+   finds every grid (including grids written without a grid zone, such as "TJ 860 120", read in the order's zone),
+   and labels each one from its headings and the words before it: AO corner, our AO boundary, our unit, another
+   friendly unit, enemy, or control measure. A table shows each grid with the sentence it came from and why it got
+   its label; correct it, untick what you don't want, and put the rest on the map. What it can't read: scanned PDFs
+   (no text layer, no OCR), grids that are only on graphics, overlays or slides' pictures, and old .doc/.ppt files
+   (save as .docx or PDF first). You can also click the map to read a grid.
 2. **Area of operations.** The NW and SE corners (MGRS or lat/long) give the AO rectangle, its size in km², the UTM
    zone and the analysis grid spacing.
 3. **Terrain and key terrain.** *Run terrain analysis* downloads open elevation for the AO plus a margin and finds:

@@ -16,6 +16,15 @@ export interface UnitEntry {
   notes?: string;
 }
 
+export interface Measure {
+  name: string;
+  /** point: one grid; line: phase line, route, boundary trace; area: a closed boundary. */
+  kind: "point" | "line" | "area";
+  grids: string[];
+  /** What the order calls it (control measure, other unit's boundary, other friendly unit). */
+  what?: string;
+}
+
 export interface Scenario {
   schema: typeof SCENARIO_SCHEMA;
   name: string;
@@ -39,6 +48,10 @@ export interface Scenario {
   /** Enemy stations entered by the student or instructor (fictional). The first is net control. */
   enemyUnits: UnitEntry[];
   enemyNotes?: string;
+  /** Who the student is in the order, for reading the whole order again. */
+  orderReader?: { me: string; aliases: string; gzd: string; files: string[] };
+  /** Control measures and other boundaries read from the order, shown on the map for reference. */
+  measures?: Measure[];
   comms: {
     band: "VHF";
     /** Radio a soldier in the field carries, for "where can we talk from". */
@@ -75,6 +88,7 @@ export function readScenario(obj: unknown): Scenario {
     keyTerrain: { ...base.keyTerrain, ...(o.keyTerrain ?? {}) },
     friendlyUnits: Array.isArray(o.friendlyUnits) ? o.friendlyUnits : [],
     enemyUnits: Array.isArray(o.enemyUnits) ? o.enemyUnits : [],
+    measures: Array.isArray(o.measures) ? o.measures : [],
     comms: { ...base.comms, ...(o.comms ?? {}) },
   };
 }

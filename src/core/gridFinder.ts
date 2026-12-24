@@ -1,5 +1,5 @@
 // Finds grid references in pasted order text with plain pattern matching (no AI).
-// Recognises MGRS (spaced or run together, 2 to 10 digits), decimal lat/long, and degrees-minutes-seconds.
+// Recognises MGRS (spaced or run together, 4 to 10 digits), decimal lat/long, and degrees-minutes-seconds.
 // Each hit carries the words just before it, so the intake form can suggest "NW corner", "SE corner", a unit, etc.
 
 import { mgrsToLonLat, type LonLat } from "./geo";
@@ -55,7 +55,9 @@ export function findGrids(text: string): GridHit[] {
     const [whole, zone, band, sq, a, b] = m;
     const digits = b === undefined ? a : a + b;
     if (b !== undefined && a.length !== b.length) continue;
-    if (digits.length % 2 !== 0 || digits.length < 2 || digits.length > 10) continue;
+    if (digits.length % 2 !== 0 || digits.length < 4 || digits.length > 10) continue;
+    // Dates such as 04DEC26 or 13NOV2026 look like grids (zone 04, band D, square EC).
+    if (/^\d{1,2}\s?(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s?\d{2,4}$/i.test(whole.trim())) continue;
     if (Number(zone) < 1 || Number(zone) > 60) continue;
     try {
       const ll = mgrsToLonLat(`${zone}${band}${sq}${digits}`);

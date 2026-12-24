@@ -1,0 +1,45 @@
+UNCLASSIFIED // EWS EXERCISE USE ONLY
+Copy no. 1 of 4 copies
+TF GRANITE (FICTIONAL)
+FREDERICK, MARYLAND
+241200ZDEC26
+OPERATION ORDER 0001-27 (OPERATION BLUE GAP) (U)
+REFERENCES:
+ (a) Regimental Operation Order 0001-27
+ (b) Maps: EWS Blue Ridge, 1:50,000
+TIME ZONE: Zulu
+1. (U) Situation
+    a. (U) General. This order and every unit, grid and frequency in it are fictional, for exercise use only.
+    b. (U) Battlespace. The AO is bounded by the northwest corner 18S TK 4743 0972 and the southeast corner 18S UJ 1016 4682.
+    c. (U) Enemy Forces.
+        (1) (U) An enemy mechanized battalion holds South Mountain. Its CP was last reported IVO 18S TJ 6500 6000 on 04DEC26.
+        (2) (U) Enemy brigade CP: 18S TJ 6000 8000
+    d. (U) Friendly Forces
+        (1) (U) Higher. 99th Regiment (fictional) attacks west to seize the Catoctin gaps. 99th Regiment Main IVO 18S UJ 0725 6911.
+        (2) (U) Adjacent. TF SLATE attacks on our south.
+2. (U) Mission. NLT 260600ZDEC26, TF Granite SEIZES Obj RIDGE (TJ 860 690) IOT open the gap.
+3. (U) Execution
+    a. (U) Tasks
+        (1) (U) E Co
+            (a) (U) Seize Obj RIDGE.
+        (2) (U) F Co
+            (a) (U) Occupy BP 2 vic TJ 8800 6500.
+    b. (U) Coordinating Instructions
+        (1) (U) Control Measures
+            (a) (U) PL BLUE
+    18S TJ 8000 7500
+    18S TJ 8000 6000
+            (b) (U) Checkpoint 7: TJ 900 700
+        (2) (U) TF Granite Boundaries:
+                1. Phase I
+                    a. (U) TJ 790 760
+                    b. (U) TJ 950 760
+                    c. (U) TJ 950 600
+                    d. (U) TJ 790 600
+4. (U) Administration and Logistics. See Annex D.
+5. (U) Command and Signal.
+    a. (U) Command Post Locations
+        (1) (U) 99th Regiment Main: 18S UJ 0725 6911
+        (2) (U) TF Granite CP: 18S UJ 0175 5592
+        (3) (U) TF Slate CP: TJ 951 520
+UNCLASSIFIED // EWS EXERCISE USE ONLY
