@@ -5,10 +5,11 @@ import { defineAo, type Ao } from "./core/ao";
 import { lonLatToMgrs, type LonLat } from "./core/geo";
 import { findGrids, parseGrid, type GridHit } from "./core/gridFinder";
 import { Grid } from "./core/grid";
-import { BANNER, newScenario, readScenario, type Scenario } from "./core/scenario";
+import { BANDS, BANNER, newScenario, readScenario, type Band, type Scenario } from "./core/scenario";
 import { TERRARIUM_URL } from "./core/terrarium";
 import { DEAD_ZONE_ANGLE_DEG, type KeyTerrainSite, type TerrainPoint } from "./core/terrainAnalysis";
-import { RADIOS, type Side } from "./core/radio";
+import { AIR_LINKS, RADIOS, type Side } from "./core/radio";
+import { defaultField } from "./core/pipeline";
 import type { UnitEntry } from "./core/scenario";
 import type { SerializedResult, WorkerMessage, WorkerStage } from "./worker";
 
@@ -120,7 +121,7 @@ function renderPanel() {
     </div>` : ""}
 
   <h3>Friendly stations</h3>
-  <p class="note">Each CP, unit or retrans on the net. The first is net control. A unit behind a ridge only joins the net through a retrans or a unit both sides can reach.</p>
+  <p class="note">Each CP, unit or retrans on the net. The first is net control. Pick each station's VHF radio; on HF and UHF it keeps the same kind (manpack, vehicle or mast). A unit behind a ridge only joins the net through a retrans or a unit both sides can reach.</p>
   ${unitRows("friendly")}
   <div class="row"><button type="button" data-add="friendly">Add a friendly station</button></div>
 
@@ -144,7 +145,7 @@ function renderPanel() {
     <p class="hint">"auto" spacing keeps the grid near 600,000 cells: about 90 m for a small AO, 400 m for 45,000 km².</p>
   </details>
 
-  <h2><span class="n">3</span>Terrain, key terrain and VHF coverage</h2>
+  <h2><span class="n">3</span>Terrain, key terrain and coverage</h2>
   <div class="row"><button type="button" class="pri" id="b-run" ${!ao || running ? "disabled" : ""}>${running ? "Running…" : "Run the analysis"}</button></div>
 
   <h3>Scenario file</h3>
@@ -437,8 +438,8 @@ function clamp(n: number, lo: number, hi: number, dflt: number) {
 
 // ---------------------------------------------------------------- status bar
 const STAGE_TEXT: Record<WorkerStage, string> = {
-  friendly: "Working out friendly VHF coverage",
-  enemy: "Working out enemy VHF coverage",
+  friendly: "Working out friendly coverage",
+  enemy: "Working out enemy coverage",
   ao: "Building the AO",
   tiles: "Downloading open elevation tiles",
   grid: "Building the terrain grid",
@@ -452,9 +453,15 @@ function setStatus(text: string, err = false, frac?: number) {
 
 // ---------------------------------------------------------------- run
 let worker: Worker | null = null;
+let rerunComms = false;
 function run(kind: "all" | "comms" = "all") {
   const { ao } = currentAo();
-  if (!ao || running) return;
+  if (!ao) return;
+  if (running) {
+    // A change made while a run is going (a station, a band) is picked up as soon as it finishes.
+    if (kind === "comms") rerunComms = true;
+    return;
+  }
   running = true;
   if (kind === "all") clearResult();
   renderPanel();
@@ -465,7 +472,7 @@ function run(kind: "all" | "comms" = "all") {
     const m = e.data;
     if (m.type === "progress") {
       const [a, w] = weights[m.stage];
-      setStatus(`${STAGE_TEXT[m.stage]} (${m.done} of ${m.total})`, false, a + (w * m.done) / Math.max(m.total, 1));
+      setStatus(`${STAGE_TEXT[m.stage]}${m.stage === "friendly" || m.stage === "enemy" ? ` on ${scenario.comms.band ?? "VHF"}` : ""} (${m.done} of ${m.total})`, false, a + (w * m.done) / Math.max(m.total, 1));
     } else if (m.type === "error") {
       running = false;
       setStatus(`The analysis stopped: ${m.message}`, true);
@@ -479,6 +486,10 @@ function run(kind: "all" | "comms" = "all") {
       renderPanel();
       renderResults();
       drawResult();
+      if (rerunComms) {
+        rerunComms = false;
+        run("comms");
+      }
     }
   };
   worker.onerror = (e) => {
@@ -534,28 +545,31 @@ function renderResults() {
     <button type="button" data-view="friendly" aria-pressed="${view === "friendly"}" class="${view === "friendly" ? "on-f" : ""}">Friendly view</button>
     <button type="button" data-view="enemy" aria-pressed="${view === "enemy"}" class="${view === "enemy" ? "on-e" : ""}">Enemy view</button>
   </div>
-  <label for="s-band">Band</label>
-  <select id="s-band"><option value="VHF" selected>VHF (30–88 MHz combat net radio)</option><option disabled>HF, UHF, SATCOM, GPS: coming in the next phases</option></select>
-  <label for="s-field">Radio carried in the field</label>
-  <select id="s-field">${RADIOS.filter((r) => r.side === view && r.antennaM < 10).map((r) => `<option value="${r.id}" ${(view === "friendly" ? scenario.comms.friendlyField : scenario.comms.enemyField) === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select>
+  ${bandControls()}
 
   ${
     !c.placed.length
       ? `<p class="notice">No ${view} stations with readable grids yet. Add them on the left; coverage updates by itself.</p>`
       : `<div class="big">
-    <div><b class="${view === "friendly" ? "tf" : "te"}">${fmt(net.talkPct, 1)}%</b><span>of the AO where ${sideWord} can talk on the net (${fmt(net.talkKm2)} km²)</span></div>
-    <div><b>${fmt(net.deadKm2)}</b><span>km² of comms dead zones: no station on the net reaches</span></div>
+    <div><b class="${view === "friendly" ? "tf" : "te"}">${fmt(net.talkPct, 1)}%</b><span>${bandWords(c, sideWord).talk} (${fmt(net.talkKm2)} km²)</span></div>
+    <div><b>${fmt(net.deadKm2)}</b><span>${bandWords(c, sideWord).dead}</span></div>
   </div>
+  ${bandWords(c, sideWord).note ? `<p class="note">${bandWords(c, sideWord).note}</p>` : ""}
   <div class="scroll"><table>
-    <thead><tr><th>Station</th><th>Link to the net</th><th class="num">Reaches (km²)</th></tr></thead>
+    <thead><tr><th>Station</th><th>${c.band === "SATCOM" ? "Look at the satellite" : c.band === "GNSS" ? "Sky at the station" : "Link to the net"}</th><th class="num">${c.band === "SATCOM" || c.band === "GNSS" ? "" : "Reaches (km²)"}</th></tr></thead>
     <tbody>${net.stations
       .map((st, n) => {
+        if (c.band === "SATCOM" || c.band === "GNSS") {
+          const ok = st.onNet ? (c.band === "SATCOM" ? st.linkDb >= 30 ? "Clear by more than 30°" : `Clear by ${fmt(st.linkDb, 1)}°` : "Open sky") : `<b class="bad">${c.band === "SATCOM" ? "Masked by terrain" : "Degraded: terrain hides much of the sky"}</b>`;
+          return `<tr><td>${esc(st.name)}</td><td>${ok}</td><td></td></tr>`;
+        }
+        if (c.band === "AIR") return `<tr><td>${esc(st.name)}</td><td>Ground station</td><td class="num">${fmt(st.coverKm2)}</td></tr>`;
         const link = n === 0 ? "Net control" : st.onNet ? `Via ${esc(st.via)}, ${fmt(st.linkDb)} dB${st.hops > 1 ? `, ${st.hops} hops` : ""}` : `<b class="bad">No link</b>: blocked by terrain or range`;
         return `<tr><td>${esc(st.name)}${st.retrans ? " <span class='note'>(RTX)</span>" : ""}</td><td>${link}</td><td class="num">${fmt(st.coverKm2)}</td></tr>`;
       })
       .join("")}</tbody>
   </table></div>
-  <h3>Retrans plan</h3>
+  ${c.band === "VHF" || c.band === "UHF" ? `<h3>Retrans plan</h3>
   ${
     c.retrans.length
       ? `<p class="note">Sites on key terrain (K) or high points (H), chosen one at a time with a mast-mounted ${view === "friendly" ? "retrans" : "R-168-25UE"}: each links to the net as it stands, including the retrans before it, and adds the most AO coverage. Add them in order.</p>
@@ -564,7 +578,7 @@ function renderResults() {
       .join("")}</tbody></table></div>
     ${c.retrans.length > 1 ? `<div class="row"><button type="button" class="small" id="b-rtx-all">Add all ${c.retrans.length}</button></div>` : ""}`
       : `<p class="note">No hilltop links to the net and adds coverage. Move a station, add one in between, or check the radios.</p>`
-  }`
+  }` : ""}`
   }
 
   <h3>Terrain</h3>
@@ -624,12 +638,7 @@ function renderResults() {
       drawComms();
     };
   });
-  ($("s-field") as HTMLSelectElement).onchange = (e) => {
-    const v = (e.target as HTMLSelectElement).value;
-    if (view === "friendly") scenario.comms.friendlyField = v;
-    else scenario.comms.enemyField = v;
-    unitsChanged();
-  };
+  wireBandControls();
   const addRtx = (r: (typeof c.retrans)[number]) => units.push({ name: `RTX at ${r.siteId}`, grid: mgrsOf(ptLL(r)), radio: view === "friendly" ? "vhf-mast" : "r168-25ue-mast", retrans: true });
   el.querySelectorAll<HTMLButtonElement>("[data-rtx]").forEach((b) => {
     b.onclick = () => {
@@ -658,6 +667,89 @@ function renderResults() {
     }
     download(`${fileSafe(scenario.name)}_key_terrain.csv`, rows.map((r) => r.join(",")).join("\n"), "text/csv");
   };
+}
+
+/** Band picker and the settings that go with each band. */
+function bandControls(): string {
+  const cm = scenario.comms;
+  const band = cm.band ?? "VHF";
+  const opt = (v: string, label: string, cur: string | undefined) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(label)}</option>`;
+  let extra = "";
+  if (band === "VHF" || band === "UHF" || band === "HF") {
+    const cur = band === "VHF" ? (view === "friendly" ? cm.friendlyField : cm.enemyField) : (cm.fieldByBand?.[band]?.[view] ?? defaultField(band, view));
+    extra += `<label for="s-field">Radio carried in the field</label>
+    <select id="s-field">${RADIOS.filter((r) => r.side === view && r.band === band && r.cls !== "mast").map((r) => opt(r.id, r.name, cur)).join("")}</select>`;
+  }
+  if (band === "HF") {
+    extra += `<div class="two"><div><label for="s-hfp">Ionosphere</label><select id="s-hfp">${opt("day", "Day", cm.hfPeriod ?? "day")}${opt("night", "Night", cm.hfPeriod ?? "day")}</select></div>
+    <div><label for="s-hff">Frequency (MHz)</label><input id="s-hff" type="number" min="2" max="30" step="0.1" value="${cm.hfFreqMHz ?? 5}"></div></div>
+    <p class="hint">NVIS needs a frequency below the critical frequency: about 7 MHz by day and 4 MHz by night (planner climatology).</p>`;
+  }
+  if (band === "AIR") {
+    extra += `<label for="s-air">Link</label><select id="s-air">${AIR_LINKS.filter((r) => r.side === "both" || r.side === view).map((r) => opt(r.id, r.name, cm.airLink ?? AIR_LINKS[0].id)).join("")}</select>
+    <label for="s-alt">Aircraft or UAS height above ground (m)</label><input id="s-alt" type="number" min="10" max="15000" step="10" value="${cm.airAltM ?? 300}">`;
+  }
+  if (band === "SATCOM") {
+    const v = cm.satLon?.[view];
+    extra += `<label for="s-sat">Satellite longitude (degrees, east positive, west negative)</label>
+    <input id="s-sat" type="number" min="-180" max="180" step="0.1" value="${v ?? ""}" placeholder="from the ${view === "friendly" ? "SATCOM plan" : "threat brief"}">
+    <p class="hint">${view === "friendly" ? "Use the slot in your SATCOM access plan." : "Enemy SATCOM (R-438 / R-441) is C-band; enter the satellite the instructor gives."} Only the look angle is modelled.</p>`;
+  }
+  return `<label for="s-band">Band</label><select id="s-band">${BANDS.map((b) => opt(b.id, b.name, band)).join("")}</select>${extra}`;
+}
+
+function wireBandControls() {
+  const cm = scenario.comms;
+  const on = (id: string, f: (v: string) => void) => {
+    const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+    if (el) el.onchange = () => {
+      f(el.value);
+      unitsChanged();
+    };
+  };
+  on("s-band", (v) => (cm.band = v as Band));
+  on("s-field", (v) => {
+    const band = cm.band ?? "VHF";
+    if (band === "VHF") {
+      if (view === "friendly") cm.friendlyField = v;
+      else cm.enemyField = v;
+    } else if (band === "UHF" || band === "HF") {
+      cm.fieldByBand ??= {};
+      const cur = cm.fieldByBand[band] ?? { friendly: defaultField(band, "friendly"), enemy: defaultField(band, "enemy") };
+      cur[view] = v;
+      cm.fieldByBand[band] = cur;
+    }
+  });
+  on("s-hfp", (v) => (cm.hfPeriod = v === "night" ? "night" : "day"));
+  on("s-hff", (v) => (cm.hfFreqMHz = clamp(Number(v), 2, 30, 5)));
+  on("s-air", (v) => (cm.airLink = v));
+  on("s-alt", (v) => (cm.airAltM = clamp(Number(v), 10, 15000, 300)));
+  on("s-sat", (v) => {
+    cm.satLon ??= { friendly: null, enemy: null };
+    cm.satLon[view] = v.trim() === "" ? null : clamp(Number(v), -180, 180, 0);
+  });
+}
+
+/** Words for the summary boxes, by band. */
+function bandWords(c: SerializedResult["comms"]["friendly"], who: string): { talk: string; dead: string; note: string } {
+  switch (c.band) {
+    case "SATCOM":
+      return c.sky?.elDeg === undefined
+        ? { talk: "of the AO with a clear look at the satellite", dead: "km² not worked out: enter the satellite longitude", note: "" }
+        : {
+            talk: "of the AO with a clear look at the satellite",
+            dead: "km² where terrain masks the satellite",
+            note: `Satellite at azimuth ${fmt(c.sky.azDeg ?? 0)}° true, elevation ${fmt(c.sky.elDeg, 1)}° from the AO centre. ${c.sky.elDeg < 5 ? "That is below the 5° minimum, so the satellite can't be used from this AO." : "Masked where the terrain horizon in that direction is within 1° of the look angle."}`,
+          };
+    case "GNSS":
+      return { talk: "of the AO with at least 80% of the sky above 10° open", dead: "km² where terrain hides much of the sky: fewer satellites, worse fixes", note: `Mean open sky ${fmt(c.sky?.meanOpenPct ?? 0)}%. Terrain only; GNSS jamming (R-330Zh, L1 and L2) comes with the jamming overlay.` };
+    case "AIR":
+      return { talk: `of the AO where ${who === "we" ? "our" : "the enemy's"} aircraft can talk to a ground station`, dead: "km² where no ground station reaches the aircraft", note: esc(c.fieldName) };
+    case "HF":
+      return { talk: `of the AO where ${who} can talk on HF`, dead: "km² that no station reaches on ground wave or NVIS", note: `${esc(c.fieldName)}. HF ground wave plus NVIS sky wave; terrain matters little once NVIS works.` };
+    default:
+      return { talk: `of the AO where ${who} can talk on the net`, dead: "km² of comms dead zones: no station on the net reaches", note: "" };
+  }
 }
 
 function layerBox(id: keyof typeof layersOn, text: string, color: string) {
@@ -808,13 +900,15 @@ function drawMeasures() {
 /** Green (friendly) or red (enemy) coverage for the current view, and the comms dead zones under it. */
 function drawComms() {
   if (!mapReady || !result || !grid) return;
-  const net = result.comms[view].net;
+  const c = result.comms[view];
+  const net = c.net;
   const mask = result.mask;
   const base: [number, number, number] = view === "friendly" ? [27, 120, 55] : [178, 24, 43];
   rasterLayer("comms", (k) => {
     const m = net.margin[k];
     if (!mask[k] || !(m >= 0)) return null;
-    const a = m >= 20 ? 215 : m >= 10 ? 165 : 110;
+    const [hi, mid] = c.band === "SATCOM" ? [10, 3] : c.band === "GNSS" ? [15, 8] : [20, 10];
+    const a = m >= hi ? 215 : m >= mid ? 165 : 110;
     return [base[0], base[1], base[2], a];
   }, 0.85);
   const anyStation = result.comms[view].placed.length > 0;

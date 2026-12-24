@@ -1,4 +1,4 @@
-// VHF and UHF line-of-sight link model and net coverage from the units the student places.
+// Ground-to-ground and air-ground link model (HF, VHF, UHF, L-band) and net coverage from the units the student places.
 //
 // Basic loss = max(free space, plane earth) + terrain diffraction in excess of the smooth-earth path, the same model the
 // planning cell's earlier tool used:
@@ -7,6 +7,11 @@
 //                 terrain along the path (never less than the antenna itself), so a radio on a hill gets its height
 //   knife edge    ITU-R P.526   J(v) = 6.9 + 20 log(sqrt((v - 0.1)^2 + 1) + v - 0.1) for v > -0.78, principal edge
 //   noise         ITU-R P.372   man-made noise Fam = c - d log f(MHz), rural c = 67.2, d = 27.7
+//   HF            ground wave   Sommerfeld-Norton flat-earth attenuation (medium dry ground, ITU-R P.527) plus terrain
+//                               diffraction, power-summed with an NVIS sky wave: one hop off a layer at h' = 300 km,
+//                               slant free-space loss + D-layer absorption scaling 1/f^2, and no sky wave above the
+//                               path MUF = foF2 sqrt(1 + (d/2h')^2). Day and night ionosphere are planner climatology,
+//                               the same values as the planning cell's tool; replace them with a VOACAP or 0202 pull.
 // A ridge between two radios raises v and so the loss: a net can't talk over it until a retrans or a unit sits where
 // both sides can reach it.
 
@@ -14,12 +19,15 @@ import type { Grid } from "./grid";
 import { EARTH_R } from "./viewshed";
 
 export type Side = "friendly" | "enemy";
+export type TerrestrialBand = "HF" | "VHF" | "UHF" | "AIR";
 
 export interface RadioProfile {
   id: string;
   side: Side | "both";
   name: string;
-  band: "VHF" | "UHF";
+  band: TerrestrialBand;
+  /** Manpack, vehicle or mast (CP or retrans): how a station's radio maps from one band to another. */
+  cls: "manpack" | "vehicle" | "mast" | "air";
   freqMHz: number;
   powerW: number;
   gainDbi: number;
@@ -37,16 +45,62 @@ const ODIN_I12 = "ODIN WEG card via planning cell I12 ODIN Enemy Frequency Bands
 
 /** Built-in profiles. Friendly values are generic planner presets; enemy values are from public ODIN cards. */
 export const RADIOS: RadioProfile[] = [
-  { id: "vhf-manpack", side: "friendly", name: "VHF manpack, 5 W, whip at 2 m", band: "VHF", freqMHz: 50, powerW: 5, gainDbi: 0, antennaM: 2, channelKHz: 25, snrReqDb: 10, fadeMarginDb: 6, nfDb: 10, maxRangeKm: 40, source: PLANNER },
-  { id: "vhf-vehicle", side: "friendly", name: "VHF vehicle, 50 W, whip at 3 m", band: "VHF", freqMHz: 50, powerW: 50, gainDbi: 0, antennaM: 3, channelKHz: 25, snrReqDb: 10, fadeMarginDb: 6, nfDb: 10, maxRangeKm: 40, source: PLANNER },
-  { id: "vhf-mast", side: "friendly", name: "VHF CP or retrans, 50 W, OE-254 class mast at 10 m", band: "VHF", freqMHz: 50, powerW: 50, gainDbi: 2, antennaM: 10, channelKHz: 25, snrReqDb: 10, fadeMarginDb: 6, nfDb: 10, maxRangeKm: 40, source: PLANNER },
-  { id: "r168-5un", side: "enemy", name: "R-168-5UN(1)E VHF manpack, 8 W, 30–88 MHz", band: "VHF", freqMHz: 50, powerW: 8, gainDbi: 0, antennaM: 2, channelKHz: 25, snrReqDb: 10, fadeMarginDb: 6, nfDb: 10, maxRangeKm: 40, source: `${ODIN_I12}: 1–8 W, 30–87.975 MHz, 10–12 km` },
-  { id: "r168-25ue", side: "enemy", name: "R-168-25UE VHF vehicle, 40 W, 30–108 MHz", band: "VHF", freqMHz: 50, powerW: 40, gainDbi: 0, antennaM: 3, channelKHz: 25, snrReqDb: 10, fadeMarginDb: 6, nfDb: 10, maxRangeKm: 40, source: `${ODIN_I12}: up to 40 W, 30–107.975 MHz, 20–40 km` },
-  { id: "r168-25ue-mast", side: "enemy", name: "R-168-25UE on a 10 m mast (CP or retrans), 40 W", band: "VHF", freqMHz: 50, powerW: 40, gainDbi: 2, antennaM: 10, channelKHz: 25, snrReqDb: 10, fadeMarginDb: 6, nfDb: 10, maxRangeKm: 40, source: `${ODIN_I12} (retrans capable); mast height is a planner value` },
+  // VHF combat net radio
+  { id: "vhf-manpack", side: "friendly", cls: "manpack", name: "VHF manpack, 5 W, whip at 2 m", band: "VHF", freqMHz: 50, powerW: 5, gainDbi: 0, antennaM: 2, channelKHz: 25, snrReqDb: 10, fadeMarginDb: 6, nfDb: 10, maxRangeKm: 40, source: PLANNER },
+  { id: "vhf-vehicle", side: "friendly", cls: "vehicle", name: "VHF vehicle, 50 W, whip at 3 m", band: "VHF", freqMHz: 50, powerW: 50, gainDbi: 0, antennaM: 3, channelKHz: 25, snrReqDb: 10, fadeMarginDb: 6, nfDb: 10, maxRangeKm: 40, source: PLANNER },
+  { id: "vhf-mast", side: "friendly", cls: "mast", name: "VHF CP or retrans, 50 W, OE-254 class mast at 10 m", band: "VHF", freqMHz: 50, powerW: 50, gainDbi: 2, antennaM: 10, channelKHz: 25, snrReqDb: 10, fadeMarginDb: 6, nfDb: 10, maxRangeKm: 40, source: PLANNER },
+  { id: "r168-5un", side: "enemy", cls: "manpack", name: "R-168-5UN(1)E VHF manpack, 8 W, 30–88 MHz", band: "VHF", freqMHz: 50, powerW: 8, gainDbi: 0, antennaM: 2, channelKHz: 25, snrReqDb: 10, fadeMarginDb: 6, nfDb: 10, maxRangeKm: 40, source: `${ODIN_I12}: 1–8 W, 30–87.975 MHz, 10–12 km` },
+  { id: "r168-25ue", side: "enemy", cls: "vehicle", name: "R-168-25UE VHF vehicle, 40 W, 30–108 MHz", band: "VHF", freqMHz: 50, powerW: 40, gainDbi: 0, antennaM: 3, channelKHz: 25, snrReqDb: 10, fadeMarginDb: 6, nfDb: 10, maxRangeKm: 40, source: `${ODIN_I12}: up to 40 W, 30–107.975 MHz, 20–40 km` },
+  { id: "r168-25ue-mast", side: "enemy", cls: "mast", name: "R-168-25UE on a 10 m mast (CP or retrans), 40 W", band: "VHF", freqMHz: 50, powerW: 40, gainDbi: 2, antennaM: 10, channelKHz: 25, snrReqDb: 10, fadeMarginDb: 6, nfDb: 10, maxRangeKm: 40, source: `${ODIN_I12} (retrans capable); mast height is a planner value` },
+  // UHF line of sight (ground)
+  { id: "uhf-manpack", side: "friendly", cls: "manpack", name: "UHF LOS manpack, 5 W, 350 MHz, whip at 2 m", band: "UHF", freqMHz: 350, powerW: 5, gainDbi: 0, antennaM: 2, channelKHz: 25, snrReqDb: 12, fadeMarginDb: 10, nfDb: 8, maxRangeKm: 50, source: PLANNER },
+  { id: "uhf-vehicle", side: "friendly", cls: "vehicle", name: "UHF LOS vehicle, 20 W, 350 MHz, 3 m", band: "UHF", freqMHz: 350, powerW: 20, gainDbi: 0, antennaM: 3, channelKHz: 25, snrReqDb: 12, fadeMarginDb: 10, nfDb: 8, maxRangeKm: 50, source: PLANNER },
+  { id: "uhf-mast", side: "friendly", cls: "mast", name: "UHF LOS CP or retrans, 20 W, 350 MHz, 10 m mast", band: "UHF", freqMHz: 350, powerW: 20, gainDbi: 3, antennaM: 10, channelKHz: 25, snrReqDb: 12, fadeMarginDb: 10, nfDb: 8, maxRangeKm: 50, source: PLANNER },
+  { id: "azart", side: "enemy", cls: "manpack", name: "R-187-P1E Azart handheld, 27–530 MHz (UHF at 350 MHz)", band: "UHF", freqMHz: 350, powerW: 5, gainDbi: 0, antennaM: 2, channelKHz: 25, snrReqDb: 12, fadeMarginDb: 10, nfDb: 8, maxRangeKm: 20, source: `${ODIN_I12}: 27–530 MHz, 5–20 km. Power is not on the card; 5 W is a planner value` },
+  { id: "azart-vehicle", side: "enemy", cls: "vehicle", name: "Azart vehicle set (Azart-BM), UHF at 350 MHz, 3 m", band: "UHF", freqMHz: 350, powerW: 20, gainDbi: 0, antennaM: 3, channelKHz: 25, snrReqDb: 12, fadeMarginDb: 10, nfDb: 8, maxRangeKm: 40, source: `${ODIN_I12} (Azart-P / N / BM on Tor). Power and antenna are planner values` },
+  { id: "azart-mast", side: "enemy", cls: "mast", name: "Azart vehicle set on a 10 m mast (CP or retrans)", band: "UHF", freqMHz: 350, powerW: 20, gainDbi: 3, antennaM: 10, channelKHz: 25, snrReqDb: 12, fadeMarginDb: 10, nfDb: 8, maxRangeKm: 40, source: `${ODIN_I12}. Power, gain and mast are planner values` },
+  // HF (ground wave + NVIS)
+  { id: "hf-manpack", side: "friendly", cls: "manpack", name: "HF manpack, 20 W, whip", band: "HF", freqMHz: 5, powerW: 20, gainDbi: -6, antennaM: 2, channelKHz: 3, snrReqDb: 10, fadeMarginDb: 6, nfDb: 12, maxRangeKm: 300, source: PLANNER },
+  { id: "hf-vehicle", side: "friendly", cls: "vehicle", name: "HF vehicle, 100 W, whip", band: "HF", freqMHz: 5, powerW: 100, gainDbi: -6, antennaM: 3, channelKHz: 3, snrReqDb: 10, fadeMarginDb: 6, nfDb: 12, maxRangeKm: 300, source: PLANNER },
+  { id: "hf-mast", side: "friendly", cls: "mast", name: "HF CP, 100 W, NVIS dipole", band: "HF", freqMHz: 5, powerW: 100, gainDbi: 2, antennaM: 6, channelKHz: 3, snrReqDb: 10, fadeMarginDb: 6, nfDb: 12, maxRangeKm: 300, source: PLANNER },
+  { id: "r168-5kne", side: "enemy", cls: "manpack", name: "R-168-5KNE HF manpack, 8 W, 1.5–30 MHz", band: "HF", freqMHz: 5, powerW: 8, gainDbi: -6, antennaM: 2, channelKHz: 3, snrReqDb: 10, fadeMarginDb: 6, nfDb: 12, maxRangeKm: 300, source: `${ODIN_I12}: 8 W, 1.5–30 MHz, 10–20 km mobile, 300 km static` },
+  { id: "r168-5kve", side: "enemy", cls: "vehicle", name: "R-168-5KVE HF vehicle, NVIS loop", band: "HF", freqMHz: 5, powerW: 40, gainDbi: -3, antennaM: 3, channelKHz: 3, snrReqDb: 10, fadeMarginDb: 6, nfDb: 12, maxRangeKm: 350, source: `${ODIN_I12}: 1.5–30 MHz, 15–60 km mobile, 300–350 km static, NVIS loop. Power is a planner value` },
+  { id: "r168-100kae", side: "enemy", cls: "mast", name: "R-168-100KAE HF, 100 W (CP)", band: "HF", freqMHz: 5, powerW: 100, gainDbi: 0, antennaM: 6, channelKHz: 3, snrReqDb: 10, fadeMarginDb: 6, nfDb: 12, maxRangeKm: 350, source: `${ODIN_I12}: 10 / 100 W, 1.5–30 MHz, 25–60 km mobile, 350 km static` },
 ];
 
+/** Air-ground links: a ground station to an aircraft or UAS at the altitude the student sets. */
+export const AIR_LINKS: RadioProfile[] = [
+  { id: "air-uhf", side: "both", cls: "air", name: "UHF air-ground voice, 10 W, 300 MHz", band: "AIR", freqMHz: 300, powerW: 10, gainDbi: 0, antennaM: 3, channelKHz: 25, snrReqDb: 10, fadeMarginDb: 6, nfDb: 8, maxRangeKm: 200, source: PLANNER },
+  { id: "air-link16", side: "friendly", cls: "air", name: "Link 16 ground terminal, 200 W, 1,000 MHz", band: "AIR", freqMHz: 1000, powerW: 200, gainDbi: 0, antennaM: 10, channelKHz: 3000, snrReqDb: 6, fadeMarginDb: 6, nfDb: 6, maxRangeKm: 300, source: `${PLANNER}. Link 16 uses 969–1,206 MHz` },
+  { id: "air-uas", side: "both", cls: "air", name: "UAS control link, 5 W, L-band 1,800 MHz", band: "AIR", freqMHz: 1800, powerW: 5, gainDbi: 6, antennaM: 3, channelKHz: 1000, snrReqDb: 6, fadeMarginDb: 6, nfDb: 5, maxRangeKm: 150, source: PLANNER },
+];
+
+/** The station radio for `band` that matches a station's VHF radio class (manpack, vehicle, mast). */
+export function radioForBand(vhfId: string | undefined, band: TerrestrialBand, side: Side, airId?: string): RadioProfile {
+  if (band === "AIR") return AIR_LINKS.find((r) => r.id === airId) ?? AIR_LINKS[0];
+  const base = radioById(vhfId, side);
+  if (base.band === band) return base;
+  return RADIOS.find((r) => r.band === band && r.side === side && r.cls === base.cls) ?? RADIOS.find((r) => r.band === band && r.side === side)!;
+}
+
+/** Ionosphere for HF sky wave (planner climatology for a mid-latitude AO, as in the planning cell's tool). */
+export interface HfEnv {
+  period: "day" | "night";
+  foF2MHz: number;
+  hPrimeKm: number;
+  absorptionDbAt3MHz: number;
+  otherLossDb: number;
+  atmosphericNoiseDb: number;
+}
+export const HF_DAY: HfEnv = { period: "day", foF2MHz: 7, hPrimeKm: 300, absorptionDbAt3MHz: 20, otherLossDb: 3, atmosphericNoiseDb: 0 };
+export const HF_NIGHT: HfEnv = { period: "night", foF2MHz: 4, hPrimeKm: 300, absorptionDbAt3MHz: 2, otherLossDb: 3, atmosphericNoiseDb: 10 };
+let hf: HfEnv = HF_DAY;
+export function setHfEnv(e: HfEnv) {
+  hf = e;
+}
+
 export function radioById(id: string | undefined, side: Side): RadioProfile {
-  return RADIOS.find((r) => r.id === id) ?? RADIOS.find((r) => r.side === side && r.antennaM === 2)!;
+  return RADIOS.find((r) => r.id === id) ?? AIR_LINKS.find((r) => r.id === id) ?? RADIOS.find((r) => r.side === side && r.band === "VHF" && r.cls === "manpack")!;
 }
 
 export function fsplDb(dM: number, fMHz: number) {
@@ -59,7 +113,7 @@ export function knifeEdgeDb(v: number) {
   return v > -0.78 ? 6.9 + 20 * Math.log10(Math.sqrt((v - 0.1) ** 2 + 1) + v - 0.1) : 0;
 }
 export function noiseDbm(fMHz: number, bwHz: number, nfDb: number) {
-  const fa = 67.2 - 27.7 * Math.log10(Math.min(Math.max(fMHz, 0.3), 250));
+  const fa = 67.2 - 27.7 * Math.log10(Math.min(Math.max(fMHz, 0.3), 250)) + (fMHz < 30 ? hf.atmosphericNoiseDb : 0);
   return -174 + 10 * Math.log10(bwHz) + 10 * Math.log10(10 ** (fa / 10) + 10 ** (nfDb / 10) - 1);
 }
 export function eirpDbm(powerW: number, gainDbi: number) {
@@ -76,7 +130,32 @@ export function linkBudgetDb(a: RadioProfile, b: RadioProfile): number {
 export function basicLossDb(dM: number, fMHz: number, ht: number, hr: number, u: number, us: number) {
   const sl = Math.sqrt(299792458 / (fMHz * 1e6));
   const diff = Math.max(knifeEdgeDb(u / sl) - knifeEdgeDb(us / sl), 0);
+  if (fMHz < 30) {
+    const gw = groundwaveDb(dM, fMHz) + diff;
+    const sky = nvisDb(dM, fMHz);
+    return -10 * Math.log10(10 ** (-gw / 10) + (Number.isFinite(sky) ? 10 ** (-sky / 10) : 0));
+  }
   return Math.max(fsplDb(dM, fMHz), planeEarthDb(dM, ht, hr)) + diff;
+}
+
+/** Ground-wave basic loss between short vertical antennas over medium dry ground (sigma 1e-3 S/m, eps 15; P.527). */
+export function groundwaveDb(dM: number, fMHz: number, sigma = 1e-3, eps = 15) {
+  const d = Math.max(dM, 1);
+  const x = (1.8e4 * sigma) / fMHz;
+  const b = Math.atan((eps + 1) / x);
+  const lam = 299792458 / (fMHz * 1e6);
+  const p = ((Math.PI * d) / (lam * x)) * Math.cos(b);
+  const a = (2 + 0.3 * p) / (2 + p + 0.6 * p * p);
+  return fsplDb(d, fMHz) - 6 - 20 * Math.log10(Math.min(a, 1));
+}
+
+/** NVIS one-hop sky-wave basic loss; Infinity above the path MUF. */
+export function nvisDb(dM: number, fMHz: number) {
+  const h = hf.hPrimeKm * 1000;
+  const path = 2 * Math.sqrt((dM / 2) ** 2 + h * h);
+  const muf = hf.foF2MHz * Math.sqrt(1 + (dM / (2 * h)) ** 2);
+  if (fMHz > muf) return Infinity;
+  return fsplDb(path, fMHz) + hf.absorptionDbAt3MHz * (3 / fMHz) ** 2 + hf.otherLossDb;
 }
 
 export interface MarginWindow {
@@ -92,10 +171,13 @@ export interface MarginWindow {
  * Margin from a station at (cx, cy) to a radio at `hr` m in every cell within `rmax`, given the allowed loss `budgetDb`.
  * Rays are cast every cell width; on each ray the principal-edge parameter u is found for every target distance.
  */
-export function coverage(grid: Grid, cx: number, cy: number, ht: number, hr: number, fMHz: number, budgetDb: number, rmax: number, k = 4 / 3): MarginWindow {
-  const step = grid.cell;
+export function coverage(grid: Grid, cx: number, cy: number, ht: number, hr: number, fMHz: number, budgetDb: number, rmax: number, k = 4 / 3, coarse = 1): MarginWindow {
+  // HF ground wave barely feels small terrain, and a link to an aircraft clears most of it: both sample their rays
+  // at a few cell widths, which keeps long ranges affordable. `coarse` does the same for quick screening.
+  const step = grid.cell * Math.max(coarse, fMHz < 30 ? 3 : hr > 50 ? 2 : 1);
   const n = Math.floor(rmax / step) + 2;
-  const nr = Math.min(4096, Math.max(72, Math.ceil((2 * Math.PI * rmax) / step)));
+  // One ray per two cell widths at the outer edge; cells between rays take the nearest ray.
+  const nr = Math.min(4096, Math.max(72, Math.ceil((Math.PI * rmax) / step)));
   const kR2 = 2 * k * EARTH_R;
   const z0 = grid.sample(cx, cy);
   const zt = z0 + ht;
@@ -127,9 +209,9 @@ export function coverage(grid: Grid, cx: number, cy: number, ht: number, hr: num
       zsum += zr[s];
       const zavg = zsum / (s + 1);
       let u = -Infinity;
-      // Beyond 100 samples, test every other (or every third...) intermediate point: the principal edge is a ridge
+      // Beyond 60 samples, test every other (or every third...) intermediate point: the principal edge is a ridge
       // wider than that spacing, and it keeps long rays affordable.
-      const stride = Math.max(1, Math.floor(s / 100));
+      const stride = Math.max(1, Math.floor(s / 60));
       for (let i = 1; i < s; i += stride) {
         const d = i * step;
         const h = zr[i] + (d * (D - d)) / kR2 - (zt + ((ze - zt) * d) / D);
@@ -140,7 +222,7 @@ export function coverage(grid: Grid, cx: number, cy: number, ht: number, hr: num
     }
   }
   const [ic, jc] = grid.index(cx, cy);
-  const w = Math.ceil(rmax / step) + 1;
+  const w = Math.ceil(rmax / grid.cell) + 1;
   const i0 = Math.max(0, ic - w);
   const j0 = Math.max(0, jc - w);
   const i1 = Math.min(grid.ny - 1, ic + w);
@@ -231,7 +313,9 @@ export interface NetResult {
 
 export function stationCoverage(grid: Grid, st: NetStation, field: RadioProfile, k: number): MarginWindow {
   const budget = linkBudgetDb(st.radio, field);
-  return coverage(grid, st.x, st.y, st.radio.antennaM, field.antennaM, st.radio.freqMHz, budget, Math.min(st.radio.maxRangeKm, field.maxRangeKm) * 1000, k);
+  // No need to look past the far side of the grid.
+  const span = Math.hypot(grid.nx, grid.ny) * grid.cell;
+  return coverage(grid, st.x, st.y, st.radio.antennaM, field.antennaM, st.radio.freqMHz, budget, Math.min(st.radio.maxRangeKm * 1000, field.maxRangeKm * 1000, span), k);
 }
 
 /**
@@ -239,7 +323,7 @@ export function stationCoverage(grid: Grid, st: NetStation, field: RadioProfile,
  * control (a retrans relays like any station). A field radio at `field.antennaM` in a cell can talk on the net if any
  * on-net station reaches that cell with margin >= 0.
  */
-export function analyzeNet(grid: Grid, ao: Uint8Array, side: Side, stations: NetStation[], field: RadioProfile, k = 4 / 3, onProgress?: (d: number, t: number) => void): NetResult {
+export function analyzeNet(grid: Grid, ao: Uint8Array, side: Side, stations: NetStation[], field: RadioProfile, k = 4 / 3, onProgress?: (d: number, t: number) => void, opts: { allOnNet?: boolean } = {}): NetResult {
   const N = stations.length;
   const { nx } = grid;
   const margin = new Float32Array(grid.nx * grid.ny).fill(NaN);
@@ -257,6 +341,8 @@ export function analyzeNet(grid: Grid, ao: Uint8Array, side: Side, stations: Net
       L[a][b] = L[b][a] = inRange ? m : -Infinity;
     }
   }
+  // Air-ground: the aircraft is the relay, so every ground station counts.
+  if (opts.allOnNet) for (const r of res) [r.onNet, r.hops] = [true, 0];
   // Fewest hops to net control, then the strongest link.
   res[0].onNet = true;
   res[0].hops = 0;
@@ -391,7 +477,8 @@ export function chainRetrans(grid: Grid, ao: Uint8Array, net: NetResult, station
       if (!(link >= 0)) continue;
       let w = windows.get(c.id);
       if (!w) {
-        w = coverage(grid, c.x, c.y, rtx.antennaM, field.antennaM, rtx.freqMHz, linkBudgetDb(rtx, field), rangeM(rtx, field), k);
+        // Screening at twice the cell size: the ranking of sites barely changes and it is four times faster.
+        w = coverage(grid, c.x, c.y, rtx.antennaM, field.antennaM, rtx.freqMHz, linkBudgetDb(rtx, field), rangeM(rtx, field), k, 2);
         windows.set(c.id, w);
       }
       let gain = 0;

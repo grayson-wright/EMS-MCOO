@@ -12,7 +12,7 @@ service, and nothing the student enters is sent anywhere. The only downloads are
 | Phase | Scope | State |
 | --- | --- | --- |
 | 1 | Orders intake and grid finder, AO from NW and SE corners, terrain from open elevation, high and low points, dead zones, EMS key terrain | Built |
-| 2 | Friendly (green) and enemy (red) VHF views from the stations entered, comms dead zones, recommended retrans sites | VHF built; HF, UHF, SATCOM, GNSS next |
+| 2 | Friendly (green) and enemy (red) views from the stations entered on VHF, UHF, HF, air-ground (UHF air, Link 16, UAS control), SATCOM look angle and GNSS open sky; comms dead zones; chained retrans plan | Built |
 | 3 | Likely enemy positions, enemy communications (red), jamming and DF on both overlays | Planned |
 | 4 | Brief mode, exports, offline package, glossary, public release | Planned |
 
@@ -57,6 +57,13 @@ small fictional AO to try.
   heights count above the average terrain along the path, so a hilltop site gets its height advantage. Noise is
   ITU-R P.372 rural man-made noise; a link closes with 10 dB SNR and a 6 dB fade margin, both ends' budgets
   considered. Radio values and their sources are in `src/core/radio.ts`.
+- Other bands. UHF uses the same model at 350 MHz. HF adds a ground wave (Sommerfeld-Norton, medium dry ground,
+  ITU-R P.527) and an NVIS sky wave (one hop off 300 km, D-layer absorption scaling 1/f², no sky wave above the path
+  MUF), with planner day and night ionospheres; set the frequency below foF2. Air-ground is the same LOS model to an
+  aircraft or UAS at the height you set; every ground station counts, since the aircraft relays. SATCOM is the terrain
+  mask on the look angle to a geostationary satellite whose longitude you enter (5° minimum elevation, 1° clearance).
+  GNSS is the share of the sky above a 10° mask that terrain leaves open (80% or more counts as good). On HF and UHF a
+  station keeps its radio class (manpack, vehicle or mast). Cellular is not modelled (no tower data).
 - Grid spacing: "auto" keeps the grid near 600,000 cells (about 90 m for a small AO, 400 m for 45,000 km²).
 
 ## Checks

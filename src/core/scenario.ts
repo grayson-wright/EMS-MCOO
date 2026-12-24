@@ -16,6 +16,17 @@ export interface UnitEntry {
   notes?: string;
 }
 
+/** Bands the app analyses. VHF is the default for the MCOO. */
+export type Band = "VHF" | "UHF" | "HF" | "AIR" | "SATCOM" | "GNSS";
+export const BANDS: { id: Band; name: string }[] = [
+  { id: "VHF", name: "VHF (30–88 MHz combat net radio)" },
+  { id: "UHF", name: "UHF line of sight (225–400 MHz and Azart to 530 MHz)" },
+  { id: "HF", name: "HF (2–30 MHz ground wave and NVIS)" },
+  { id: "AIR", name: "Air-ground: UHF air, Link 16, UAS control" },
+  { id: "SATCOM", name: "SATCOM look angle to a geostationary satellite" },
+  { id: "GNSS", name: "GPS and other GNSS: open sky" },
+];
+
 export interface Measure {
   name: string;
   /** point: one grid; line: phase line, route, boundary trace; area: a closed boundary. */
@@ -53,11 +64,22 @@ export interface Scenario {
   /** Control measures and other boundaries read from the order, shown on the map for reference. */
   measures?: Measure[];
   comms: {
-    band: "VHF";
-    /** Radio a soldier in the field carries, for "where can we talk from". */
+    band: Band;
+    /** VHF radio a soldier in the field carries, for "where can we talk from". */
     friendlyField: string;
     enemyField: string;
+    /** Field radios for the other ground bands (HF, UHF), by band. */
+    fieldByBand?: Partial<Record<"HF" | "UHF", { friendly: string; enemy: string }>>;
+    /** HF: day or night ionosphere, and the working frequency (MHz). */
+    hfPeriod?: "day" | "night";
+    hfFreqMHz?: number;
+    /** Air-ground: which link, and the aircraft or UAS height above ground (m). */
+    airLink?: string;
+    airAltM?: number;
+    /** SATCOM: geostationary satellite longitude (degrees east, west negative) for each side. */
+    satLon?: { friendly: number | null; enemy: number | null };
   };
+
 }
 
 export function newScenario(): Scenario {
