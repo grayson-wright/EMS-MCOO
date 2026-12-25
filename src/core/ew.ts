@@ -34,7 +34,7 @@ export interface EwSystem {
 }
 
 const ODIN_I12 = "ODIN Worldwide Equipment Guide (odin.t2com.army.mil, Distribution A), as compiled in the planning cell library";
-const PLANNER = "Planner preset (generic; no public card). Replace with the EW officer's values";
+const PLANNER = "Planner preset (generic; no public card). Replace only with publicly releasable values; nothing classified or CUI goes in this tool";
 
 export const EW_SYSTEMS: EwSystem[] = [
   { id: "leer2", side: "enemy", name: "Leer-2 (85YA6 Tigr-M) jam and DF, 20 MHz–2.7 GHz", jam: [20, 2700], df: [20, 2700], gnss: false, erpW: 100, antennaM: 10, rangeKm: 40, dfSensDbm: -110, source: `${ODIN_I12}: 20 MHz–2.7 GHz, antenna range 6–40 km. DF over the same span, ERP 100 W and DF sensitivity are planner values` },

@@ -752,7 +752,7 @@ function ewSection(c: SerializedResult["comms"]["friendly"]): string {
     <div><b>${c.band === "GNSS" || c.band === "SATCOM" ? "n/a" : fmt(e.heardKm2)}</b><span>${c.band === "GNSS" || c.band === "SATCOM" ? "DF: not modelled on this band" : `km² where ${view === "friendly" ? "a friendly" : "an enemy"} field radio is heard by ${them} DF`}</span></div>
   </div>
   <div class="scroll"><table><thead><tr><th>Station</th><th>Jammed by</th><th>Heard by DF</th></tr></thead><tbody>${rows}</tbody></table></div>
-  <p class="note">${sys}.${e.outOfBand.length ? ` Can't reach this band: ${esc(e.outOfBand.join(", "))}.` : ""} Rule: ${lim}. Jamming is shown only where the net would otherwise work.${view === "friendly" ? " Enemy power figures are planner values; spans and ranges come from ODIN." : " Friendly EW uses generic presets: put in your EW officer's values."}</p>`;
+  <p class="note">${sys}.${e.outOfBand.length ? ` Can't reach this band: ${esc(e.outOfBand.join(", "))}.` : ""} Rule: ${lim}. Jamming is shown only where the net would otherwise work.${view === "friendly" ? " Enemy power figures are planner values; spans and ranges come from ODIN." : " Friendly EW uses generic presets. Replace them only with publicly releasable values: nothing classified or CUI goes in this tool."}</p>`;
 }
 
 function nominationSection(): string {
