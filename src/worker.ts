@@ -15,12 +15,16 @@ export interface WorkerRequest {
   nominate?: boolean;
 }
 
+/** Save the elevation tiles this session has used, or load a saved terrain pack. */
+export type PackRequest = { pack: "get" } | { pack: "put"; tiles: [string, ArrayBuffer | null][] };
+
 export type WorkerStage = Stage | "friendly" | "enemy";
 
 export type WorkerMessage =
   | { type: "progress"; stage: WorkerStage; done: number; total: number }
   | { type: "error"; message: string }
-  | { type: "done"; result: SerializedResult };
+  | { type: "done"; result: SerializedResult }
+  | { type: "pack"; tiles: [string, ArrayBuffer | null][]; loaded?: number };
 
 export interface SerializedResult {
   ao: Ao;
@@ -35,11 +39,29 @@ export interface SerializedResult {
   comms: CommsResult;
 }
 
+/** Elevation tiles used this session (PNG bytes, or null where none exists), and any loaded from a terrain pack. */
+const tiles = new Map<string, ArrayBuffer | null>();
+
 const browserFetcher: TileFetcher = async (z, x, y) => {
-  const res = await fetch(TERRARIUM_URL.replace("{z}", String(z)).replace("{x}", String(x)).replace("{y}", String(y)));
-  if (res.status === 404 || res.status === 403) return null;
-  if (!res.ok) throw new Error(`Elevation tile ${z}/${x}/${y} failed (HTTP ${res.status}).`);
-  const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+  const key = `${z}/${x}/${y}`;
+  let buf = tiles.get(key);
+  if (buf === undefined) {
+    let res: Response;
+    try {
+      res = await fetch(TERRARIUM_URL.replace("{z}", String(z)).replace("{x}", String(x)).replace("{y}", String(y)));
+    } catch {
+      throw new Error(`Elevation tile ${key} could not be downloaded. Offline? Open a terrain pack saved for this AO (Scenario file).`);
+    }
+    if (res.status === 404 || res.status === 403) {
+      tiles.set(key, null);
+      return null;
+    }
+    if (!res.ok) throw new Error(`Elevation tile ${key} failed (HTTP ${res.status}).`);
+    buf = await res.arrayBuffer();
+    tiles.set(key, buf);
+  }
+  if (buf === null) return null;
+  const bmp = await createImageBitmap(new Blob([buf], { type: "image/png" }), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
   const canvas = new OffscreenCanvas(TILE, TILE);
   const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
   ctx.drawImage(bmp, 0, 0);
@@ -49,8 +71,13 @@ const browserFetcher: TileFetcher = async (z, x, y) => {
 let cache: { key: string; p1: Phase1Result } | null = null;
 const terrainKey = (s: Scenario) => JSON.stringify([s.ao, s.terrain, s.keyTerrain]);
 
-self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
+self.onmessage = async (e: MessageEvent<WorkerRequest | PackRequest>) => {
   const post = (m: WorkerMessage) => (self as unknown as Worker).postMessage(m);
+  if ("pack" in e.data) {
+    if (e.data.pack === "put") for (const [k, v] of e.data.tiles) tiles.set(k, v);
+    post({ type: "pack", tiles: e.data.pack === "get" ? [...tiles] : [], loaded: e.data.pack === "put" ? e.data.tiles.length : undefined });
+    return;
+  }
   try {
     const s = e.data.scenario;
     let lastPost = 0;

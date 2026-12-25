@@ -12,8 +12,12 @@ import { AIR_LINKS, RADIOS, type Side } from "./core/radio";
 import { defaultField } from "./core/pipeline";
 import { EW_LIMITS, EW_SYSTEMS, ewById, type Nomination } from "./core/ew";
 import type { EwEntry } from "./core/scenario";
+import { buildBrief, type BriefStep, type LayerId } from "./brief";
+import { GLOSSARY, WALKTHROUGH } from "./help";
+import { kml, zipStore, type KmlFolder, type KmlOverlay } from "./kmz";
 import type { UnitEntry } from "./core/scenario";
-import type { SerializedResult, WorkerMessage, WorkerStage } from "./worker";
+import type { PackRequest, SerializedResult, WorkerMessage, WorkerStage } from "./worker";
+import { Zip } from "./core/fileText";
 
 // ---------------------------------------------------------------- state
 import { aliasHint, applyReview, readFiles, reviewHtml, startReview, unitChoices, wireReview, type LoadedOrder } from "./orderReview";
@@ -90,7 +94,7 @@ function renderPanel() {
   const { ao, error } = currentAo();
   const k = scenario.keyTerrain;
   $("panel").innerHTML = `
-  <div class="notice"><b>Exercise use only.</b> Enter only unclassified, fictional data. Everything runs in this browser; the only things it downloads are open map and elevation tiles.</div>
+  <div class="notice"><b>Exercise use only.</b> Enter only unclassified, fictional data. Everything runs in this browser; the only things it downloads are open map and elevation tiles. New here? Open the <b>Walkthrough</b> at the top.</div>
 
   <h2><span class="n">1</span>Orders</h2>
   <label for="f-name">Exercise or operation name</label>
@@ -164,6 +168,13 @@ function renderPanel() {
     <button type="button" id="b-save">Save scenario</button>
     <button type="button" id="b-load">Open scenario</button>
     <input type="file" id="f-file" accept=".json,application/json" hidden>
+  </div>
+  <h3>Offline terrain pack</h3>
+  <p class="note">For a classroom without internet: after a run, save the elevation tiles it used. Open the pack later and the same AO runs with no connection. The app itself keeps working offline once this page has been opened here.</p>
+  <div class="row">
+    <button type="button" id="b-pack-save" ${result ? "" : "disabled"}>Save terrain pack</button>
+    <button type="button" id="b-pack-open">Open terrain pack</button>
+    <input type="file" id="f-pack" accept=".zip,application/zip" hidden>
   </div>
   <div class="row"><button type="button" id="b-example">Load the example exercise</button><button type="button" id="b-new">Start over</button></div>`;
   wirePanel();
@@ -408,6 +419,12 @@ function wirePanel() {
       renderPanel();
     };
   });
+  $("b-pack-save").onclick = () => void savePack();
+  $("b-pack-open").onclick = () => $("f-pack").click();
+  ($("f-pack") as HTMLInputElement).onchange = async (e) => {
+    const f = (e.target as HTMLInputElement).files?.[0];
+    if (f) await openPack(f);
+  };
   $("b-run").onclick = () => run("all");
   $("b-save").onclick = () => download(`${fileSafe(scenario.name)}.ems-mcoo.json`, JSON.stringify({ _banner: BANNER, ...scenario }, null, 2), "application/json");
   $("b-load").onclick = () => $("f-file").click();
@@ -522,6 +539,7 @@ function run(kind: "all" | "comms" = "all") {
   const weights: Record<WorkerStage, [number, number]> = { ao: [0, 0.02], tiles: [0.02, 0.3], grid: [0.32, 0.13], terrain: [0.45, 0.25], friendly: [0.7, 0.15], enemy: [0.85, 0.15] };
   worker.onmessage = (e: MessageEvent<WorkerMessage>) => {
     const m = e.data;
+    if (m.type === "pack") return;
     if (m.type === "progress") {
       const [a, w] = weights[m.stage];
       setStatus(`${STAGE_TEXT[m.stage]}${m.stage === "friendly" || m.stage === "enemy" ? ` on ${scenario.comms.band ?? "VHF"}` : ""} (${m.done} of ${m.total})`, false, a + (w * m.done) / Math.max(m.total, 1));
@@ -603,6 +621,12 @@ function renderResults() {
     <button type="button" data-view="enemy" aria-pressed="${view === "enemy"}" class="${view === "enemy" ? "on-e" : ""}">Enemy view</button>
   </div>
   ${bandControls()}
+  <div class="row tools">
+    <button type="button" class="pri" id="b-brief">Brief mode</button>
+    <button type="button" id="b-print">Print the brief (PDF)</button>
+    <button type="button" id="b-png">Map picture (PNG)</button>
+    <button type="button" id="b-kmz">Google Earth (KMZ)</button>
+  </div>
 
   ${
     !c.placed.length
@@ -703,6 +727,10 @@ function renderResults() {
   });
   wireBandControls();
   wireNominations();
+  $("b-brief").onclick = () => startBrief();
+  $("b-print").onclick = () => void printBrief();
+  $("b-png").onclick = () => void savePng();
+  $("b-kmz").onclick = () => saveKmz();
   const addRtx = (r: (typeof c.retrans)[number]) => units.push({ name: `RTX at ${r.siteId}`, grid: mgrsOf(ptLL(r)), radio: view === "friendly" ? "vhf-mast" : "r168-25ue-mast", retrans: true });
   el.querySelectorAll<HTMLButtonElement>("[data-rtx]").forEach((b) => {
     b.onclick = () => {
@@ -896,6 +924,8 @@ const map = new maplibregl.Map({
   center: [-77.4, 38.6],
   zoom: 6,
   attributionControl: { compact: true },
+  // Kept so the map can be saved as a picture and printed in the brief.
+  canvasContextAttributes: { preserveDrawingBuffer: true },
   style: {
     version: 8,
     sources: {
@@ -1039,35 +1069,45 @@ function drawMeasures() {
   (map.getSource("measures") as maplibregl.GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features });
 }
 
-/** Green (friendly) or red (enemy) coverage for the current view, and the comms dead zones under it. */
+type Rgba = [number, number, number, number];
+/** Per-cell colours for each side's coverage, dead zones, and the other side's jamming and DF over it. */
+function colours(side: Side) {
+  const c = result!.comms[side];
+  const net = c.net;
+  const mask = result!.mask;
+  const nx = grid!.nx;
+  const base: [number, number, number] = side === "friendly" ? [27, 120, 55] : [178, 24, 43];
+  const [hi, mid] = c.band === "SATCOM" ? [10, 3] : c.band === "GNSS" ? [15, 8] : [20, 10];
+  const anyStation = c.placed.length > 0;
+  const e = c.ew;
+  const hatch: Rgba = side === "friendly" ? [192, 0, 26, 255] : [0, 160, 60, 255];
+  return {
+    comms: (k: number): Rgba | null => {
+      const m = net.margin[k];
+      if (!mask[k] || !(m >= 0)) return null;
+      return [base[0], base[1], base[2], m >= hi ? 215 : m >= mid ? 165 : 110];
+    },
+    dead: (k: number): Rgba | null => (anyStation && mask[k] && !(net.margin[k] >= 0) ? (net.isolated[k] ? [140, 140, 140, 150] : [60, 60, 60, 120]) : null),
+    // Red where the enemy jams us, green where we jam him, hatched so the coverage shows through.
+    jam: (k: number): Rgba | null => (e?.jammed[k] && (Math.floor(k / nx) + (k % nx)) % 6 < 2 ? hatch : null),
+    df: (k: number): Rgba | null => (e?.heard[k] && (Math.floor(k / nx) - (k % nx) + 6 * nx) % 9 === 0 ? [232, 180, 0, 255] : null),
+  };
+}
+
+/** Green (friendly) or red (enemy) coverage for the current view, the comms dead zones, and the other side's EW. */
 function drawComms() {
   if (!mapReady || !result || !grid) return;
-  const c = result.comms[view];
-  const net = c.net;
-  const mask = result.mask;
-  const base: [number, number, number] = view === "friendly" ? [27, 120, 55] : [178, 24, 43];
-  rasterLayer("comms", (k) => {
-    const m = net.margin[k];
-    if (!mask[k] || !(m >= 0)) return null;
-    const [hi, mid] = c.band === "SATCOM" ? [10, 3] : c.band === "GNSS" ? [15, 8] : [20, 10];
-    const a = m >= hi ? 215 : m >= mid ? 165 : 110;
-    return [base[0], base[1], base[2], a];
-  }, 0.85);
-  const anyStation = result.comms[view].placed.length > 0;
-  rasterLayer("commsDead", (k) => (anyStation && mask[k] && !(net.margin[k] >= 0) ? (net.isolated[k] ? [140, 140, 140, 150] : [60, 60, 60, 120]) : null), 0.7);
-  // The other side's EW, hatched over this side's coverage: red where the enemy jams us, green where we jam him.
-  const e = c.ew;
-  const nx = grid.nx;
-  const hatch: [number, number, number, number] = view === "friendly" ? [192, 0, 26, 255] : [0, 160, 60, 255];
-  rasterLayer("jam", (k) => (e?.jammed[k] && ((Math.floor(k / nx) + (k % nx)) % 6 < 2) ? hatch : null), 0.95);
-  rasterLayer("df", (k) => (e?.heard[k] && ((Math.floor(k / nx) - (k % nx) + 6 * nx) % 9 === 0) ? [232, 180, 0, 255] : null), 0.95);
+  const col = colours(view);
+  rasterLayer("comms", col.comms, 0.85);
+  rasterLayer("commsDead", col.dead, 0.7);
+  rasterLayer("jam", col.jam, 0.95);
+  rasterLayer("df", col.df, 0.95);
   applyLayers();
 }
 
 /** Paint a per-cell array into an image laid over the grid's footprint. */
-function rasterLayer(id: string, color: (k: number) => [number, number, number, number] | null, opacity: number) {
-  if (!grid) return;
-  const { nx, ny } = grid;
+function rasterCanvas(color: (k: number) => [number, number, number, number] | null): HTMLCanvasElement {
+  const { nx, ny } = grid!;
   const canvas = document.createElement("canvas");
   canvas.width = nx;
   canvas.height = ny;
@@ -1082,6 +1122,12 @@ function rasterLayer(id: string, color: (k: number) => [number, number, number, 
     }
   }
   ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+function rasterLayer(id: string, color: (k: number) => [number, number, number, number] | null, opacity: number) {
+  if (!grid) return;
+  const canvas = rasterCanvas(color);
   const coords = grid.cornersLonLat();
   if (map.getLayer(id)) map.removeLayer(id);
   if (map.getSource(id)) map.removeSource(id);
@@ -1140,7 +1186,442 @@ function applyLayers() {
   }
 }
 
+
+// ---------------------------------------------------------------- brief mode, exports, help
+const BRIEF_LAYERS: LayerId[] = ["comms", "commsDead", "jam", "df", "ew", "noms", "dead", "coverage", "kt", "highs", "lows", "units", "enemies", "measures"];
+let brief: { steps: BriefStep[]; n: number; saved: typeof layersOn; savedView: Side } | null = null;
+const xyMgrs = (p: { x: number; y: number }) => mgrsOf(ptLL(p));
+
+function applyStep(st: BriefStep, animate = true) {
+  const changed = view !== st.view;
+  view = st.view;
+  for (const id of BRIEF_LAYERS) layersOn[id] = st.layers.includes(id);
+  renderResults();
+  if (changed) drawComms();
+  applyLayers();
+  const { ao } = currentAo();
+  if (st.focus) map.flyTo({ center: ptLL(st.focus), zoom: Math.max(map.getZoom(), 10.5), duration: animate ? 800 : 0 });
+  else if (ao) map.fitBounds([ao.west, ao.south, ao.east, ao.north], { padding: 40, duration: animate ? 600 : 0 });
+}
+
+function startBrief() {
+  if (!result || !grid) return;
+  brief = { steps: buildBrief(scenario, result, xyMgrs), n: 0, saved: { ...layersOn }, savedView: view };
+  showStep();
+}
+
+function endBrief() {
+  if (!brief) return;
+  Object.assign(layersOn, brief.saved);
+  view = brief.savedView;
+  brief = null;
+  document.getElementById("brief")?.remove();
+  renderResults();
+  drawComms();
+  applyLayers();
+}
+
+function showStep() {
+  if (!brief) return;
+  const st = brief.steps[brief.n];
+  applyStep(st);
+  let el = document.getElementById("brief");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "brief";
+    el.className = "brief";
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-label", "Brief");
+    document.querySelector(".mapwrap")!.appendChild(el);
+  }
+  el.innerHTML = `<div class="bh"><span>Step ${brief.n + 1} of ${brief.steps.length}</span><button type="button" class="small" id="br-x" aria-label="Close the brief">✕</button></div>
+    <h3>${st.title}</h3><ul>${st.points.map((p) => `<li>${p}</li>`).join("")}</ul>
+    <div class="row"><button type="button" id="br-prev" ${brief.n === 0 ? "disabled" : ""}>Back</button><button type="button" class="pri" id="br-next">${brief.n === brief.steps.length - 1 ? "Finish" : "Next"}</button></div>`;
+  $("br-x").onclick = endBrief;
+  $("br-prev").onclick = () => {
+    brief!.n--;
+    showStep();
+  };
+  $("br-next").onclick = () => {
+    if (brief!.n === brief!.steps.length - 1) return endBrief();
+    brief!.n++;
+    showStep();
+  };
+}
+
+function packRequest(req: PackRequest): Promise<[string, ArrayBuffer | null][]> {
+  worker ??= new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+  const w = worker;
+  return new Promise((resolve) => {
+    const on = (e: MessageEvent<WorkerMessage>) => {
+      if (e.data.type !== "pack") return;
+      w.removeEventListener("message", on);
+      resolve(e.data.tiles);
+    };
+    w.addEventListener("message", on);
+    w.postMessage(req);
+  });
+}
+
+async function savePack() {
+  const tiles = await packRequest({ pack: "get" });
+  if (!tiles.length) return setStatus("No elevation tiles yet. Run the analysis first.", true);
+  const enc = new TextEncoder();
+  const files = [{ name: "ems-terrain.json", data: enc.encode(JSON.stringify({ _banner: BANNER, kind: "ems-mcoo/terrain-pack@1", source: TERRARIUM_URL, scenario: scenario.name, ao: scenario.ao, made: new Date().toISOString(), missing: tiles.filter(([, v]) => !v).map(([k]) => k) })) }];
+  for (const [k, v] of tiles) if (v) files.push({ name: `tiles/${k}.png`, data: new Uint8Array(v) });
+  const blob = new Blob([zipStore(files) as BlobPart], { type: "application/zip" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${fileSafe(scenario.name)}_terrain_pack.zip`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  setStatus(`Saved a terrain pack of ${tiles.length} elevation tiles (${fmt(blob.size / 1e6, 1)} MB).`);
+}
+
+async function openPack(f: File) {
+  try {
+    const zip = new Zip(new Uint8Array(await f.arrayBuffer()));
+    const meta = JSON.parse((await zip.text("ems-terrain.json")) ?? "null");
+    if (meta?.kind !== "ems-mcoo/terrain-pack@1") throw new Error("That file is not an EMS MCOO terrain pack.");
+    const tiles: [string, ArrayBuffer | null][] = [];
+    for (const name of zip.names()) {
+      const m = name.match(/^tiles\/(\d+\/\d+\/\d+)\.png$/);
+      if (!m) continue;
+      const b = (await zip.bytes(name))!;
+      tiles.push([m[1], b.slice().buffer as ArrayBuffer]);
+    }
+    for (const k of meta.missing ?? []) tiles.push([k, null]);
+    await packRequest({ pack: "put", tiles });
+    setStatus(`Opened the terrain pack for "${meta.scenario}": ${tiles.length} tiles. Runs over that AO now need no connection.`);
+  } catch (err) {
+    setStatus((err as Error).message, true);
+  }
+}
+
+/** Wait until the map has drawn everything it is going to (tiles that fail don't hold it up for long). */
+function mapSettled(): Promise<void> {
+  return new Promise((r) => {
+    const t = setTimeout(r, 5000);
+    map.once("idle", () => {
+      clearTimeout(t);
+      r();
+    });
+    map.triggerRepaint();
+  });
+}
+
+function legendEntries(): [string, string][] {
+  const f = view === "friendly";
+  const all: [keyof typeof layersOn, string, string][] = [
+    ["comms", f ? "#1b7837" : "#b2182b", f ? "Where we can talk" : "Where the enemy can talk"],
+    ["commsDead", "#4d4d4d", "Comms dead zone"],
+    ["jam", f ? "#c0001a" : "#00a03c", f ? "Enemy jamming denies us" : "Our jamming denies him"],
+    ["df", "#e8b400", f ? "Enemy DF hears our radios" : "Our DF hears his radios"],
+    ["dead", "#3b2a5a", "Masked ground"],
+    ["coverage", "#2166ac", "Seen from key terrain"],
+    ["kt", "#ffffff", "EMS key terrain"],
+    ["units", "#80b4ff", "Friendly station"],
+    ["enemies", "#d7263d", "Enemy station"],
+    ["ew", "#ffd400", "Jammer or DF site"],
+    ["noms", "#b2182b", "Likely enemy site (templated)"],
+  ];
+  return all.filter(([id]) => layersOn[id]).map(([, c, t]) => [c, t]);
+}
+
+/** The map as a picture with the classification banner, a title and a legend; markers are drawn in. */
+function snapshot(title: string, subtitle: string): HTMLCanvasElement {
+  const mc = map.getCanvas();
+  const dpr = mc.width / mc.clientWidth;
+  const bar = Math.round(26 * dpr);
+  const head = Math.round(48 * dpr);
+  const out = document.createElement("canvas");
+  out.width = mc.width;
+  out.height = mc.height + 2 * bar + head;
+  const g = out.getContext("2d")!;
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, out.width, out.height);
+  g.fillStyle = "#007a33";
+  g.fillRect(0, 0, out.width, bar);
+  g.fillRect(0, out.height - bar, out.width, bar);
+  g.fillStyle = "#fff";
+  g.font = `700 ${14 * dpr}px system-ui, sans-serif`;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(BANNER, out.width / 2, bar / 2);
+  g.fillText(BANNER, out.width / 2, out.height - bar / 2);
+  g.textAlign = "left";
+  g.fillStyle = "#111";
+  g.font = `700 ${17 * dpr}px system-ui, sans-serif`;
+  g.fillText(title.replace(/<[^>]+>/g, ""), 12 * dpr, bar + 16 * dpr);
+  g.fillStyle = "#555";
+  g.font = `${12 * dpr}px system-ui, sans-serif`;
+  g.fillText(subtitle, 12 * dpr, bar + 36 * dpr);
+  const oy = bar + head;
+  g.drawImage(mc, 0, oy);
+  // Markers
+  const at = (ll: LonLat) => {
+    const p = map.project(ll);
+    return [p.x * dpr, p.y * dpr + oy] as const;
+  };
+  const r = 7 * dpr;
+  g.lineWidth = 2 * dpr;
+  g.font = `700 ${10 * dpr}px system-ui, sans-serif`;
+  g.textBaseline = "middle";
+  const label = (t: string, x: number, y: number) => {
+    if (!t) return;
+    g.fillStyle = "#111";
+    g.strokeStyle = "#fff";
+    g.lineWidth = 3 * dpr;
+    g.strokeText(t, x + r + 3 * dpr, y);
+    g.fillText(t, x + r + 3 * dpr, y);
+    g.lineWidth = 2 * dpr;
+  };
+  if (result && layersOn.kt)
+    for (const k of result.terrain.keyTerrain) {
+      const [x, y] = at(ptLL(k));
+      g.fillStyle = "#fff";
+      g.strokeStyle = "#111";
+      g.beginPath();
+      g.moveTo(x, y - r);
+      g.lineTo(x + r, y + r * 0.8);
+      g.lineTo(x - r, y + r * 0.8);
+      g.closePath();
+      g.fill();
+      g.stroke();
+      label(k.id, x, y);
+    }
+  for (const side of ["friendly", "enemy"] as const) {
+    if (!layersOn[side === "friendly" ? "units" : "enemies"]) continue;
+    unitsOf(side).forEach((u) => {
+      const ll = tryParse(u.grid);
+      if (!ll) return;
+      const [x, y] = at(ll);
+      g.fillStyle = side === "friendly" ? "#80b4ff" : "#d7263d";
+      g.strokeStyle = side === "friendly" ? "#003a8c" : "#5c000c";
+      g.beginPath();
+      if (side === "friendly") g.rect(x - r, y - r * 0.7, 2 * r, 1.4 * r);
+      else {
+        g.moveTo(x, y - r);
+        g.lineTo(x + r, y);
+        g.lineTo(x, y + r);
+        g.lineTo(x - r, y);
+        g.closePath();
+      }
+      g.fill();
+      g.stroke();
+      label(u.name, x, y);
+    });
+  }
+  if (layersOn.ew)
+    for (const side of ["friendly", "enemy"] as const)
+      ewOf(side).forEach((e) => {
+        const ll = tryParse(e.grid);
+        if (!ll) return;
+        const [x, y] = at(ll);
+        g.fillStyle = "#ffd400";
+        g.strokeStyle = side === "friendly" ? "#1b7837" : "#b2182b";
+        g.beginPath();
+        g.arc(x, y, r, 0, 2 * Math.PI);
+        g.fill();
+        g.stroke();
+        label(e.name, x, y);
+      });
+  if (layersOn.noms && result?.comms.nominations) {
+    const bySite = new Map<string, { n: Nomination; roles: string[] }>();
+    for (const n of result.comms.nominations.list) {
+      const e = bySite.get(n.siteId) ?? { n, roles: [] };
+      e.roles.push(n.role === "cp" ? "CP?" : n.role === "jammer" ? "J?" : "DF?");
+      bySite.set(n.siteId, e);
+    }
+    for (const [id, { n, roles }] of bySite) {
+      const [x, y] = at(ptLL(n));
+      g.setLineDash([3 * dpr, 2 * dpr]);
+      g.strokeStyle = "#b2182b";
+      g.strokeRect(x - r, y - r, 2 * r, 2 * r);
+      g.setLineDash([]);
+      label(`${id} ${roles.join(" ")}`, x, y + r + 4 * dpr);
+    }
+  }
+  // Legend
+  const items = legendEntries();
+  if (items.length) {
+    const lh = 16 * dpr;
+    const w = 230 * dpr;
+    const h = items.length * lh + 10 * dpr;
+    const x0 = 10 * dpr;
+    const y0 = out.height - bar - h - 10 * dpr;
+    g.fillStyle = "rgba(255,255,255,0.92)";
+    g.fillRect(x0, y0, w, h);
+    g.strokeStyle = "#999";
+    g.lineWidth = 1;
+    g.strokeRect(x0, y0, w, h);
+    g.font = `${11 * dpr}px system-ui, sans-serif`;
+    items.forEach(([c, t], i) => {
+      const y = y0 + 5 * dpr + i * lh + lh / 2;
+      g.fillStyle = c;
+      g.fillRect(x0 + 8 * dpr, y - 5 * dpr, 14 * dpr, 10 * dpr);
+      g.strokeStyle = "#555";
+      g.strokeRect(x0 + 8 * dpr, y - 5 * dpr, 14 * dpr, 10 * dpr);
+      g.fillStyle = "#111";
+      g.fillText(t, x0 + 28 * dpr, y);
+    });
+  }
+  return out;
+}
+
+function subtitleNow() {
+  return `${scenario.name}${scenario.dtg ? ` · ${scenario.dtg}` : ""} · ${view === "friendly" ? "Friendly" : "Enemy"} view · ${scenario.comms.band ?? "VHF"} · Fictional exercise data, planning grade`;
+}
+
+async function savePng() {
+  await mapSettled();
+  const c = snapshot(`${view === "friendly" ? "Friendly" : "Enemy"} communications on ${scenario.comms.band ?? "VHF"}`, subtitleNow());
+  const a = document.createElement("a");
+  a.href = c.toDataURL("image/png");
+  a.download = `${fileSafe(scenario.name)}_${view}_${scenario.comms.band ?? "VHF"}.png`;
+  a.click();
+}
+
+async function printBrief() {
+  if (!result || !grid) return;
+  // Built in this page (not a new tab), so the map keeps drawing while each step is captured.
+  const steps = buildBrief(scenario, result, xyMgrs);
+  const saved = { ...layersOn };
+  const savedView = view;
+  const pages: string[] = [];
+  for (let i = 0; i < steps.length; i++) {
+    setStatus(`Building the printed brief (${i + 1} of ${steps.length})`, false, (i + 1) / steps.length);
+    applyStep(steps[i], false);
+    await mapSettled();
+    const img = snapshot(steps[i].title, subtitleNow()).toDataURL("image/jpeg", 0.9);
+    pages.push(`<section><h2>${i + 1}. ${steps[i].title}</h2><img src="${img}" alt="Map for step ${i + 1}"><ul>${steps[i].points.map((p) => `<li>${p}</li>`).join("")}</ul></section>`);
+  }
+  Object.assign(layersOn, saved);
+  const changed = view !== savedView;
+  view = savedView;
+  renderResults();
+  if (changed) drawComms();
+  applyLayers();
+  let el = document.getElementById("printable");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "printable";
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-label", "Printed brief");
+    document.body.appendChild(el);
+  }
+  el.innerHTML = `<div class="pb-bar noprint"><button type="button" class="pri" id="pb-print">Print or save as PDF</button><button type="button" id="pb-close">Close</button></div>
+  <div class="pb-cls">${BANNER}</div>
+  <div class="pb-main">
+  <h1>${esc(scenario.name)}: EMS MCOO brief</h1>
+  <p>${esc([scenario.dtg, scenario.comms.band ?? "VHF"].filter(Boolean).join(" · "))}. Built ${new Date().toISOString().slice(0, 16).replace("T", " ")}Z by the EMS MCOO Planner, in this browser. Fictional exercise data, planning grade.</p>
+  ${pages.join("")}
+  </div><div class="pb-cls">${BANNER}</div>`;
+  el.hidden = false;
+  document.body.classList.add("printing");
+  $("pb-print").onclick = () => window.print();
+  $("pb-close").onclick = () => {
+    el!.hidden = true;
+    document.body.classList.remove("printing");
+  };
+  el.scrollTop = 0;
+  setStatus("The brief is ready: Print or save as PDF.");
+}
+
+function saveKmz() {
+  if (!result || !grid) return;
+  const enc = new TextEncoder();
+  const files: { name: string; data: Uint8Array }[] = [];
+  const corners = grid.cornersLonLat();
+  const quad = [corners[3], corners[2], corners[1], corners[0]];
+  const overlays: KmlOverlay[] = [];
+  const png = (c: HTMLCanvasElement) => {
+    const b64 = c.toDataURL("image/png").split(",")[1];
+    return Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+  };
+  for (const side of ["friendly", "enemy"] as const) {
+    const col = colours(side);
+    const band = result.comms[side].band;
+    const name = side === "friendly" ? "friendly" : "enemy";
+    files.push({ name: `${name}_comms.png`, data: png(rasterCanvas(col.comms)) });
+    overlays.push({ name: `${side === "friendly" ? "Where we can talk" : "Where the enemy can talk"} (${band})`, href: `${name}_comms.png`, quad, visible: side === "friendly" });
+    files.push({ name: `${name}_dead.png`, data: png(rasterCanvas(col.dead)) });
+    overlays.push({ name: `${side === "friendly" ? "Our" : "Enemy"} comms dead zones (${band})`, href: `${name}_dead.png`, quad, visible: false });
+    if (result.comms[side].ew) {
+      files.push({ name: `${name}_jammed.png`, data: png(rasterCanvas(col.jam)) });
+      overlays.push({ name: side === "friendly" ? `Enemy jamming denies us (${band})` : `Our jamming denies him (${band})`, href: `${name}_jammed.png`, quad, visible: side === "friendly" });
+      files.push({ name: `${name}_heard.png`, data: png(rasterCanvas(col.df)) });
+      overlays.push({ name: side === "friendly" ? `Enemy DF hears our radios (${band})` : `Our DF hears his radios (${band})`, href: `${name}_heard.png`, quad, visible: false });
+    }
+  }
+  const { ao } = currentAo();
+  const folders: KmlFolder[] = [
+    { name: "AO", items: ao ? [{ name: "AO boundary", style: "ao", line: [...ao.ring, ao.ring[0]] }] : [] },
+    ...(["friendly", "enemy"] as const).map((side) => ({
+      name: side === "friendly" ? "Friendly stations" : "Enemy stations (fictional)",
+      items: unitsOf(side).flatMap((u, i) => {
+        const ll = tryParse(u.grid);
+        const st = result!.comms[side].net.stations.find((_, n) => result!.comms[side].placed[n]?.index === i);
+        return ll ? [{ name: u.name, style: side, point: ll, description: `${mgrsOf(ll)}. ${RADIOS.find((r) => r.id === u.radio)?.name ?? ""}${i === 0 ? ". Net control" : st ? (st.onNet ? `. On the net via ${st.via}` : ". Off the net") : ""}` }] : [];
+      }),
+    })),
+    {
+      name: "Jammers and DF sites",
+      items: (["friendly", "enemy"] as const).flatMap((side) =>
+        ewOf(side).flatMap((e) => {
+          const ll = tryParse(e.grid);
+          return ll ? [{ name: `${e.name} (${side === "friendly" ? "ours" : "enemy"})`, style: "ew", point: ll, description: `${mgrsOf(ll)}. ${ewById(e.system, side).name}. ${ewById(e.system, side).source}` }] : [];
+        }),
+      ),
+    },
+    { name: "EMS key terrain", items: result.terrain.keyTerrain.map((k) => ({ name: k.id, style: "kt", point: ptLL(k), description: `${mgrsOf(ptLL(k))}, ${Math.round(k.z)} m; a ${scenario.keyTerrain.mastM} m mast sees ${Math.round(k.seenKm2)} km²` })) },
+    { name: "Retrans plan", items: result.comms.friendly.retrans.map((p) => ({ name: `RTX ${p.step}: ${p.siteId}`, style: "friendly", point: ptLL(p), description: `${mgrsOf(ptLL(p))}; adds ${Math.round(p.gainKm2)} km², links to ${p.linksTo}` })) },
+    { name: "Likely enemy sites (templated)", items: (result.comms.nominations?.list ?? []).map((n) => ({ name: `${n.siteId} ${n.role === "cp" ? "CP" : n.role === "jammer" ? "jammer" : "DF"}?`, style: "nom", point: ptLL(n), description: `${mgrsOf(ptLL(n))}. ${n.why}` })) },
+    {
+      name: "Control measures from the order",
+      items: (scenario.measures ?? []).flatMap((m) => {
+        const pts = m.grids.map(tryParse).filter((p): p is LonLat => !!p);
+        if (!pts.length) return [];
+        return [pts.length > 1 ? { name: m.name, style: "measure", line: m.kind === "area" ? [...pts, pts[0]] : pts } : { name: m.name, style: "measure", point: pts[0] }];
+      }),
+    },
+  ];
+  files.unshift({ name: "doc.kml", data: enc.encode(kml(scenario.name, BANNER, folders, overlays)) });
+  const blob = new Blob([zipStore(files) as BlobPart], { type: "application/vnd.google-earth.kmz" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${fileSafe(scenario.name)}_${scenario.comms.band ?? "VHF"}.kmz`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function openHelp(which: "glossary" | "walkthrough") {
+  let d = document.getElementById("help") as HTMLDialogElement | null;
+  if (!d) {
+    d = document.createElement("dialog");
+    d.id = "help";
+    d.className = "help";
+    document.body.appendChild(d);
+  }
+  d.innerHTML =
+    which === "glossary"
+      ? `<div class="bh"><h2>Glossary</h2><button type="button" class="small" data-close aria-label="Close">✕</button></div><dl>${GLOSSARY.map(([t, x]) => `<dt>${esc(t)}</dt><dd>${esc(x)}</dd>`).join("")}</dl>`
+      : `<div class="bh"><h2>Walkthrough: your first MCOO in eight steps</h2><button type="button" class="small" data-close aria-label="Close">✕</button></div><ol>${WALKTHROUGH.map(([t, x]) => `<li><b>${esc(t)}.</b> ${esc(x)}</li>`).join("")}</ol><p class="note">Everything runs in this browser. Enter only unclassified, fictional data.</p>`;
+  d.querySelector<HTMLButtonElement>("[data-close]")!.onclick = () => d!.close();
+  d.showModal();
+}
+
+{
+  const nav = document.createElement("nav");
+  nav.className = "help-nav";
+  nav.innerHTML = `<button type="button" id="h-walk">Walkthrough</button><button type="button" id="h-gloss">Glossary</button>`;
+  document.querySelector("header")!.appendChild(nav);
+  $("h-walk").onclick = () => openHelp("walkthrough");
+  $("h-gloss").onclick = () => openHelp("glossary");
+}
+
 // ---------------------------------------------------------------- start
+if ("serviceWorker" in navigator && import.meta.env.PROD) navigator.serviceWorker.register("./sw.js").catch(() => {});
 renderPanel();
 renderResults();
 setStatus("Start with step 1, or load the example exercise.");

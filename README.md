@@ -14,7 +14,7 @@ service, and nothing the student enters is sent anywhere. The only downloads are
 | 1 | Orders intake and grid finder, AO from NW and SE corners, terrain from open elevation, high and low points, dead zones, EMS key terrain | Built |
 | 2 | Friendly (green) and enemy (red) views from the stations entered on VHF, UHF, HF, air-ground (UHF air, Link 16, UAS control), SATCOM look angle and GNSS open sky; comms dead zones; chained retrans plan | Built |
 | 3 | Likely enemy CP, jammer and DF sites; enemy jamming and DF on our overlay (red hatching, yellow); our jamming on his (green hatching) | Built |
-| 4 | Brief mode, exports, offline package, glossary, public release | Planned |
+| 4 | Brief mode and printed brief (PDF), map picture (PNG), Google Earth (KMZ), offline terrain pack, glossary and walkthrough | Built |
 
 ## Using it
 
@@ -47,6 +47,16 @@ service, and nothing the student enters is sent anywhere. The only downloads are
    them by what they see, jam or hear. *Add* puts one on the left to accept, move or delete. On the band in view,
    the friendly overlay shows red hatching where enemy jammers deny our links and yellow where his DF hears our field
    radio; the enemy overlay shows our jamming as green hatching. Each station's row says who jams or hears it.
+
+6. **Brief it.** *Brief mode* steps through the findings on the map, each step written from the results and
+   showing only the layers it talks about. *Print the brief* lays every step out with its map for printing or saving
+   as PDF. *Map picture* saves the map in view with the banner, title and legend; *Google Earth* saves a KMZ with the
+   stations, EW sites, key terrain, retrans plan, likely enemy sites and the coverage and jamming overlays.
+
+**Offline.** Once the site has been opened, it keeps working without a connection (a service worker keeps the app
+and the tiles already seen). For a classroom with no internet, run the AO once where there is a connection and
+*Save terrain pack*; *Open terrain pack* later and the same AO runs with no downloads. The *Walkthrough* and
+*Glossary* buttons at the top explain the steps and terms for students who are not communications officers.
 
 Save the scenario as a file to hand it in or share it, and open it again later. *Load the example exercise* fills in a
 small fictional AO to try.

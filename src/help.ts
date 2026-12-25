@@ -1,0 +1,40 @@
+// Glossary and walkthrough for students who are not communications officers.
+
+export const GLOSSARY: [string, string][] = [
+  ["AO", "Area of operations: the ground the order gives the unit. The app draws it from the northwest and southeast corners, or from a boundary read from the order."],
+  ["MCOO", "Modified combined obstacle overlay. Here it is the electromagnetic version: where each side can talk, where the ground blocks radios, and where each side can jam or listen."],
+  ["EMS", "Electromagnetic spectrum: every radio, satellite link, GPS signal, radar and jammer shares it."],
+  ["Net, net control", "A group of radios on the same frequency. Net control is the station everyone checks in with; the first station you enter is net control."],
+  ["Comms dead zone", "Ground inside the AO where no station on the net can be heard. A unit that moves there drops off the net."],
+  ["Masked ground", "Draws and valleys where the terrain rises above a radio's horizon in most directions, whatever stations are out."],
+  ["Line of sight (LOS)", "A clear straight path between two antennas. VHF and UHF need it, or close to it; a ridge between them stops the link."],
+  ["Retrans (RTX)", "A radio site, usually on high ground, that receives the net and sends it on, so stations on both sides of a ridge can talk."],
+  ["EMS key terrain", "High ground whose possession gives a big advantage in the spectrum: a mast there sees, and is seen from, much of the AO."],
+  ["HF", "High frequency, 2 to 30 MHz. Long range by ground wave and by bouncing off the ionosphere."],
+  ["NVIS", "Near-vertical incidence sky wave: HF sent almost straight up so it comes down over a wide circle, filling valleys that line of sight can't. Works only below the ionosphere's critical frequency, which is lower at night."],
+  ["VHF", "Very high frequency, 30 to 88 MHz for combat net radio. Mostly line of sight, bends a little over hills."],
+  ["UHF", "Ultra high frequency, 225 to 400 MHz here. Line of sight; used for data links, air-ground and UHF SATCOM."],
+  ["SATCOM", "Satellite communications. The terminal must see the satellite: a ridge in that direction at a higher angle than the satellite blocks it."],
+  ["GNSS, GPS", "Satellite navigation and timing. Needs open sky; very weak signals, so easy to jam."],
+  ["Link 16", "A jam-resistant tactical data link at 960 to 1,215 MHz, line of sight between aircraft and ground nodes."],
+  ["dB, dBm", "Decibels: a ratio on a log scale. +3 dB is double the power, +10 dB is ten times. dBm is power compared with one milliwatt."],
+  ["Link margin", "How many dB a link has to spare. Above 0 dB it works; the app shades stronger margins darker."],
+  ["ERP, EIRP", "Effective radiated power: transmitter power plus antenna gain, the power a station really puts out toward you."],
+  ["J/S", "Jammer-to-signal ratio at the receiver. When the jammer arrives at least as strong as the wanted signal (J/S ≥ 0 dB), the link is lost."],
+  ["DF", "Direction finding: listening to a transmission and taking a bearing to it. Several bearings give a location, which can be targeted."],
+  ["EW", "Electronic warfare: jamming (attack), DF and intercept (support), and the measures that protect your own use of the spectrum."],
+  ["PACE", "Primary, alternate, contingency, emergency: the planned order of ways to communicate if the first one is jammed or blocked."],
+  ["ODIN WEG", "The Army's Worldwide Equipment Guide on odin.t2com.army.mil. The app uses only its Distribution A (public) values."],
+  ["Planner value", "A generic number used where no public source gives one. The app labels these; replace them only with publicly releasable values."],
+];
+
+export const WALKTHROUGH: [string, string][] = [
+  ["Load the order", "Upload the OPORD (Word, PDF, PowerPoint or text), type the unit you are as the order writes it, and press Find the locations. Untick anything wrong in the table and put the rest on the map. Or load the example exercise."],
+  ["Check the AO", "Make sure the northwest and southeast corners (or the boundary) match the order. The area and grid spacing show under them."],
+  ["Check the stations", "Friendly CPs and radios, then enemy stations. The first of each list is net control. Click the map to add one at a point."],
+  ["Run the analysis", "Press Run the analysis. It loads open elevation data and works out terrain, key terrain and VHF coverage for both sides. Expect 20 to 60 seconds."],
+  ["Read the friendly view", "Green is where a radio in the field can talk to the net; grey is comms dead zones. A station marked off the net needs a retrans: press Add on the retrans plan."],
+  ["Switch to the enemy view", "Red is where the enemy can talk. Compare it with his likely plan."],
+  ["Add the EW", "Place enemy jammers and DF sites, or press Suggest likely enemy sites and Add the ones you agree with. Red hatching is where he jams us; green hatching on the enemy view is where we jam him; yellow is where DF hears radios."],
+  ["Brief it", "Press Brief mode to step through the findings on the map, then Print the brief to save a PDF. Export the map as a picture or a Google Earth file, and save the scenario file to hand in."],
+];
