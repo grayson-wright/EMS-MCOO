@@ -36,6 +36,13 @@ export interface Measure {
   what?: string;
 }
 
+/** A jammer or DF site (fictional laydown). `system` is an id from core/ew.ts. */
+export interface EwEntry {
+  name: string;
+  grid: string;
+  system: string;
+}
+
 export interface Scenario {
   schema: typeof SCENARIO_SCHEMA;
   name: string;
@@ -79,7 +86,8 @@ export interface Scenario {
     /** SATCOM: geostationary satellite longitude (degrees east, west negative) for each side. */
     satLon?: { friendly: number | null; enemy: number | null };
   };
-
+  /** Jammers and DF sites on each side; `show` turns their effect on or off. */
+  ew?: { show: boolean; friendly: EwEntry[]; enemy: EwEntry[] };
 }
 
 export function newScenario(): Scenario {
@@ -112,5 +120,6 @@ export function readScenario(obj: unknown): Scenario {
     enemyUnits: Array.isArray(o.enemyUnits) ? o.enemyUnits : [],
     measures: Array.isArray(o.measures) ? o.measures : [],
     comms: { ...base.comms, ...(o.comms ?? {}) },
+    ew: { show: o.ew?.show ?? true, friendly: Array.isArray(o.ew?.friendly) ? o.ew!.friendly : [], enemy: Array.isArray(o.ew?.enemy) ? o.ew!.enemy : [] },
   };
 }

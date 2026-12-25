@@ -13,7 +13,7 @@ service, and nothing the student enters is sent anywhere. The only downloads are
 | --- | --- | --- |
 | 1 | Orders intake and grid finder, AO from NW and SE corners, terrain from open elevation, high and low points, dead zones, EMS key terrain | Built |
 | 2 | Friendly (green) and enemy (red) views from the stations entered on VHF, UHF, HF, air-ground (UHF air, Link 16, UAS control), SATCOM look angle and GNSS open sky; comms dead zones; chained retrans plan | Built |
-| 3 | Likely enemy positions, enemy communications (red), jamming and DF on both overlays | Planned |
+| 3 | Likely enemy CP, jammer and DF sites; enemy jamming and DF on our overlay (red hatching, yellow); our jamming on his (green hatching) | Built |
 | 4 | Brief mode, exports, offline package, glossary, public release | Planned |
 
 ## Using it
@@ -41,6 +41,13 @@ service, and nothing the student enters is sent anywhere. The only downloads are
    both sides can be reached. The tool builds a retrans plan of up to three sites from the key terrain and high points, chosen one at a time so a
    later retrans can link through an earlier one (over a second ridge); *Add* or *Add all* puts them on the net.
 
+5. **Electronic warfare.** Place jammers and DF sites for each side (fictional laydown) under *Electronic warfare*,
+   or press *Suggest likely enemy sites* in Results: it templates enemy CPs, jammers and DF sites on high ground on
+   his side (nearer his stations than ours, at least 5 km from ours, within each system's stated range) and ranks
+   them by what they see, jam or hear. *Add* puts one on the left to accept, move or delete. On the band in view,
+   the friendly overlay shows red hatching where enemy jammers deny our links and yellow where his DF hears our field
+   radio; the enemy overlay shows our jamming as green hatching. Each station's row says who jams or hears it.
+
 Save the scenario as a file to hand it in or share it, and open it again later. *Load the example exercise* fills in a
 small fictional AO to try.
 
@@ -64,6 +71,14 @@ small fictional AO to try.
   mask on the look angle to a geostationary satellite whose longitude you enter (5° minimum elevation, 1° clearance).
   GNSS is the share of the sky above a 10° mask that terrain leaves open (80% or more counts as good). On HF and UHF a
   station keeps its radio class (manpack, vehicle or mast). Cellular is not modelled (no tower data).
+- Jamming: a radio is jammed where the jammer's power at it (ERP less the same terrain loss model, inside the
+  system's frequency span and stated range) is at least the wanted signal (J/S ≥ 0 dB), and only where the net would
+  otherwise work. A station is judged on its own link to the net. GNSS: J above −130 dBm + 30 dB tolerance. SATCOM:
+  J less 10 dB off-axis rejection above a −125 dBm downlink. DF: a field radio is heard where its signal reaches the
+  DF antenna above the site's sensitivity, within range. Enemy systems (Leer-2, R-330Zh, JN-1105A, JN-1601) take
+  frequency spans and ranges from ODIN WEG cards through the planning cell's library; their power, and ranges ODIN
+  lists as INA, are planner values and say so. Friendly EW is generic (Marine EW has no ODIN card). Values are in
+  `src/core/ew.ts`.
 - Grid spacing: "auto" keeps the grid near 600,000 cells (about 90 m for a small AO, 400 m for 45,000 km²).
 
 ## Checks

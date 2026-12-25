@@ -54,5 +54,37 @@
     "band": "VHF",
     "friendlyField": "vhf-manpack",
     "enemyField": "r168-5un"
+  },
+  "ew": {
+    "show": true,
+    "friendly": [
+      {
+        "name": "EW team 1",
+        "grid": "18S UJ 0175 5592",
+        "system": "f-ground-jam"
+      },
+      {
+        "name": "Intercept and DF team",
+        "grid": "18S UJ 0725 6911",
+        "system": "f-df"
+      }
+    ],
+    "enemy": [
+      {
+        "name": "Leer-2 jammer",
+        "grid": "18S TJ 6975 5855",
+        "system": "leer2"
+      },
+      {
+        "name": "Leer-2 DF",
+        "grid": "18S TJ 6765 7055",
+        "system": "leer2"
+      },
+      {
+        "name": "R-330Zh Zhitel",
+        "grid": "18S TJ 6500 6000",
+        "system": "r330zh"
+      }
+    ]
   }
 }

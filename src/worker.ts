@@ -11,6 +11,8 @@ export interface WorkerRequest {
   scenario: Scenario;
   /** "comms" re-uses the cached terrain when the AO and terrain settings are unchanged. */
   kind: "all" | "comms";
+  /** Also nominate likely enemy CP, jammer and DF sites. */
+  nominate?: boolean;
 }
 
 export type WorkerStage = Stage | "friendly" | "enemy";
@@ -64,7 +66,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       cache = { key, p1: await runPhase1(s, browserFetcher, progress) };
     }
     const r = cache.p1;
-    const comms = runComms(s, r, (side, d, t) => progress(side, d, t));
+    const comms = runComms(s, r, (side, d, t) => progress(side, d, t), { nominate: e.data.nominate });
     const g = r.grid;
     // Copies, so the cached grid stays usable for the next comms run.
     const result: SerializedResult = {

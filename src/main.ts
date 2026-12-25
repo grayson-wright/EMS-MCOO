@@ -10,6 +10,8 @@ import { TERRARIUM_URL } from "./core/terrarium";
 import { DEAD_ZONE_ANGLE_DEG, type KeyTerrainSite, type TerrainPoint } from "./core/terrainAnalysis";
 import { AIR_LINKS, RADIOS, type Side } from "./core/radio";
 import { defaultField } from "./core/pipeline";
+import { EW_LIMITS, EW_SYSTEMS, ewById, type Nomination } from "./core/ew";
+import type { EwEntry } from "./core/scenario";
 import type { UnitEntry } from "./core/scenario";
 import type { SerializedResult, WorkerMessage, WorkerStage } from "./worker";
 
@@ -23,7 +25,7 @@ let hits: GridHit[] = [];
 let result: SerializedResult | null = null;
 let grid: Grid | null = null;
 let running = false;
-const layersOn = { measures: true, comms: true, commsDead: true, dead: false, coverage: false, kt: true, highs: false, lows: false, units: true, enemies: true, hillshade: true };
+const layersOn = { jam: true, df: true, ew: true, noms: true, measures: true, comms: true, commsDead: true, dead: false, coverage: false, kt: true, highs: false, lows: false, units: true, enemies: true, hillshade: true };
 /** Which side's communications the map and results show. */
 let view: Side = "friendly";
 
@@ -132,6 +134,15 @@ function renderPanel() {
   <label for="f-enemy">Enemy situation notes</label>
   <textarea id="f-enemy" style="min-height:60px">${esc(scenario.enemyNotes)}</textarea>
 
+  <h3>Electronic warfare (fictional laydown)</h3>
+  <p class="note">Jammers and direction-finding (DF) sites. Each side's EW is laid over the other side's coverage on the band you are looking at. Enemy systems use ODIN WEG frequency spans and ranges; friendly ones are generic presets. Results has a button that suggests likely enemy sites.</p>
+  <h4>Ours</h4>
+  ${ewRows("friendly")}
+  <div class="row"><button type="button" data-addew="friendly">Add a friendly jammer or DF site</button></div>
+  <h4>Enemy</h4>
+  ${ewRows("enemy")}
+  <div class="row"><button type="button" data-addew="enemy">Add an enemy jammer or DF site</button></div>
+
   <details>
     <summary>Analysis settings</summary>
     <div class="two">
@@ -162,6 +173,24 @@ function renderPanel() {
 }
 
 const unitsOf = (side: Side): UnitEntry[] => (side === "friendly" ? scenario.friendlyUnits : scenario.enemyUnits);
+const ewOf = (side: Side): EwEntry[] => {
+  scenario.ew ??= { show: true, friendly: [], enemy: [] };
+  return scenario.ew[side];
+};
+
+function ewRows(side: Side): string {
+  const list = ewOf(side);
+  if (!list.length) return `<p class="note">None yet.</p>`;
+  const systems = EW_SYSTEMS.filter((x) => x.side === side);
+  return `<div class="units">${list
+    .map((e, i) => `<div class="unit">
+      <div class="u"><input type="text" aria-label="${side} EW ${i + 1} name" data-ewside="${side}" data-ew="${i}" data-f="name" value="${esc(e.name)}">
+      <input type="text" aria-label="${side} EW ${i + 1} grid" data-ewside="${side}" data-ew="${i}" data-f="grid" value="${esc(e.grid)}" class="${e.grid && !tryParse(e.grid) ? "bad" : ""}">
+      <button type="button" class="small" data-ewside="${side}" data-ewdel="${i}" aria-label="Remove ${side} EW ${i + 1}">✕</button></div>
+      <div class="u2"><select aria-label="${side} EW ${i + 1} system" data-ewside="${side}" data-ew="${i}" data-f="system">${systems.map((x) => `<option value="${x.id}" ${ewById(e.system, side).id === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>
+      ${e.grid && !tryParse(e.grid) ? `<span class="hint bad">Grid not readable</span>` : ""}</div>`)
+    .join("")}</div>`;
+}
 
 function unitRows(side: Side): string {
   const units = unitsOf(side);
@@ -357,6 +386,28 @@ function wirePanel() {
       renderPanel();
     };
   });
+  document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-ew]").forEach((el) => {
+    el.addEventListener("change", () => {
+      const e = ewOf(el.dataset.ewside as Side)[Number(el.dataset.ew)] as unknown as Record<string, unknown>;
+      e[el.dataset.f!] = el.value.trim();
+      unitsChanged();
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-ewdel]").forEach((b) => {
+    b.onclick = () => {
+      ewOf(b.dataset.ewside as Side).splice(Number(b.dataset.ewdel), 1);
+      unitsChanged();
+    };
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-addew]").forEach((b) => {
+    b.onclick = () => {
+      const side = b.dataset.addew as Side;
+      const list = ewOf(side);
+      list.push({ name: `${side === "friendly" ? "EW" : "Enemy EW"} ${list.length + 1}`, grid: "", system: EW_SYSTEMS.find((x) => x.side === side)!.id });
+      store();
+      renderPanel();
+    };
+  });
   $("b-run").onclick = () => run("all");
   $("b-save").onclick = () => download(`${fileSafe(scenario.name)}.ems-mcoo.json`, JSON.stringify({ _banner: BANNER, ...scenario }, null, 2), "application/json");
   $("b-load").onclick = () => $("f-file").click();
@@ -454,6 +505,7 @@ function setStatus(text: string, err = false, frac?: number) {
 // ---------------------------------------------------------------- run
 let worker: Worker | null = null;
 let rerunComms = false;
+let nominateNext = false;
 function run(kind: "all" | "comms" = "all") {
   const { ao } = currentAo();
   if (!ao) return;
@@ -479,6 +531,8 @@ function run(kind: "all" | "comms" = "all") {
       renderPanel();
     } else {
       running = false;
+      // Keep the last nominations until the student asks again.
+      if (!m.result.comms.nominations && result?.comms.nominations) m.result.comms.nominations = result.comms.nominations;
       result = m.result;
       const g = m.result.grid;
       grid = new Grid({ zone: g.zone, north: g.north }, g.x0, g.y0, g.nx, g.ny, g.cell, m.result.Z);
@@ -499,19 +553,22 @@ function run(kind: "all" | "comms" = "all") {
     setStatus(`The analysis stopped: ${e.message || "unknown error"}`, true);
     renderPanel();
   };
-  worker.postMessage({ scenario: JSON.parse(JSON.stringify(scenario)), kind });
+  const nominate = nominateNext;
+  nominateNext = false;
+  worker.postMessage({ scenario: JSON.parse(JSON.stringify(scenario)), kind, nominate });
 }
 
 function clearResult() {
   result = null;
   grid = null;
-  for (const id of ["dead", "coverage", "comms", "commsDead"]) {
+  for (const id of ["dead", "coverage", "comms", "commsDead", "jam", "df"]) {
     if (map.getLayer(id)) map.removeLayer(id);
     if (map.getSource(id)) map.removeSource(id);
   }
   clearMarkers("kt");
   clearMarkers("highs");
   clearMarkers("lows");
+  clearMarkers("noms");
   renderResults();
 }
 
@@ -531,7 +588,7 @@ function renderResults() {
       <li><b>Retrans sites</b> on key terrain that would close the biggest gaps.</li>
       <li><b>EMS key terrain</b>, high and low points.</li>
     </ul>
-    <p class="note">Jamming on both overlays, other bands and likely enemy positions come in the next phases.</p>`;
+    <p class="note">Add jammers and DF sites to see enemy jamming on our overlay (red hatching) and ours on his (green hatching).</p>`;
     return;
   }
   const t = result.terrain;
@@ -578,8 +635,10 @@ function renderResults() {
       .join("")}</tbody></table></div>
     ${c.retrans.length > 1 ? `<div class="row"><button type="button" class="small" id="b-rtx-all">Add all ${c.retrans.length}</button></div>` : ""}`
       : `<p class="note">No hilltop links to the net and adds coverage. Move a station, add one in between, or check the radios.</p>`
-  }` : ""}`
+  }` : ""}
+  ${ewSection(c)}`
   }
+  ${nominationSection()}
 
   <h3>Terrain</h3>
   <div class="big">
@@ -594,6 +653,10 @@ function renderResults() {
   <div class="layers">
     ${layerBox("comms", view === "friendly" ? "Where we can talk (green, darker = stronger)" : "Where the enemy can talk (red, darker = stronger)", view === "friendly" ? "#1b7837" : "#b2182b")}
     ${layerBox("commsDead", "Comms dead zones: no station on the net reaches", "#4d4d4d")}
+    ${layerBox("jam", view === "friendly" ? "Enemy jamming denies us (red hatching)" : "Our jamming denies him (green hatching)", view === "friendly" ? "repeating-linear-gradient(45deg,#c0001a 0 2px,transparent 2px 5px)" : "repeating-linear-gradient(45deg,#00a03c 0 2px,transparent 2px 5px)")}
+    ${layerBox("df", view === "friendly" ? "Enemy DF hears our field radios (yellow)" : "Our DF hears his field radios (yellow)", "repeating-linear-gradient(-45deg,#e8b400 0 2px,transparent 2px 5px)")}
+    ${layerBox("ew", "Jammers and DF sites", "#ffd400")}
+    ${layerBox("noms", "Likely enemy sites (suggested)", "#ffffff")}
     ${layerBox("units", "Friendly stations", "#80b4ff")}
     ${layerBox("enemies", "Enemy stations", "#d7263d")}
     ${layerBox("measures", "Control measures and boundaries from the order", "#6a3d9a")}
@@ -639,6 +702,7 @@ function renderResults() {
     };
   });
   wireBandControls();
+  wireNominations();
   const addRtx = (r: (typeof c.retrans)[number]) => units.push({ name: `RTX at ${r.siteId}`, grid: mgrsOf(ptLL(r)), radio: view === "friendly" ? "vhf-mast" : "r168-25ue-mast", retrans: true });
   el.querySelectorAll<HTMLButtonElement>("[data-rtx]").forEach((b) => {
     b.onclick = () => {
@@ -667,6 +731,69 @@ function renderResults() {
     }
     download(`${fileSafe(scenario.name)}_key_terrain.csv`, rows.map((r) => r.join(",")).join("\n"), "text/csv");
   };
+}
+
+/** What the other side's jammers and DF do to the net in view. */
+function ewSection(c: SerializedResult["comms"]["friendly"]): string {
+  const them = view === "friendly" ? "enemy" : "friendly";
+  const title = view === "friendly" ? `Enemy EW against our ${c.band}` : `Our EW against his ${c.band}`;
+  const placed = c.ewPlaced ?? [];
+  if (!placed.length) return `<h3>${title}</h3><p class="note">No ${them === "enemy" ? "enemy" : "friendly"} jammers or DF sites placed. Add them under Electronic warfare on the left${view === "friendly" ? ", or use Suggest likely enemy sites below" : ""}.</p>`;
+  const e = c.ew;
+  if (!e) return `<h3>${title}</h3><p class="note">Add ${view} stations to see what the ${them} EW does to them.</p>`;
+  const lim = c.band === "GNSS" ? `GPS L1 at ${EW_LIMITS.gnssSignalDbm} dBm, receiver tolerates J/S up to ${EW_LIMITS.gnssTolDb} dB` : c.band === "SATCOM" ? `downlink ${EW_LIMITS.satDownDbm} dBm at the terminal, ${EW_LIMITS.satOffAxisDb} dB off-axis rejection` : `a link is lost where the jammer arrives at or above the wanted signal (J/S ≥ ${EW_LIMITS.jsReqDb} dB)`;
+  const rows = e.stations
+    .map((st) => `<tr><td>${esc(st.name)}</td><td>${st.jammedBy.length ? `<b class="bad">${esc(st.jammedBy.join(", "))}</b>` : "Not jammed"}</td><td>${c.band === "GNSS" || c.band === "SATCOM" ? "n/a" : st.heardBy.length ? `<b class="warn-t">${esc(st.heardBy.join(", "))}</b>` : "Not heard"}</td></tr>`)
+    .join("");
+  const sys = placed.map((p) => `${esc(p.name)}: ${esc(ewById(p.systemId, them).name)}`).join("; ");
+  return `<h3>${title}</h3>
+  <div class="big">
+    <div><b class="${view === "friendly" ? "te" : "tf"}">${fmt(e.jammedPctOfTalk, 0)}%</b><span>of ${view === "friendly" ? "our" : "his"} coverage jammed (${fmt(e.jammedKm2)} km²)</span></div>
+    <div><b>${c.band === "GNSS" || c.band === "SATCOM" ? "n/a" : fmt(e.heardKm2)}</b><span>${c.band === "GNSS" || c.band === "SATCOM" ? "DF: not modelled on this band" : `km² where ${view === "friendly" ? "a friendly" : "an enemy"} field radio is heard by ${them} DF`}</span></div>
+  </div>
+  <div class="scroll"><table><thead><tr><th>Station</th><th>Jammed by</th><th>Heard by DF</th></tr></thead><tbody>${rows}</tbody></table></div>
+  <p class="note">${sys}.${e.outOfBand.length ? ` Can't reach this band: ${esc(e.outOfBand.join(", "))}.` : ""} Rule: ${lim}. Jamming is shown only where the net would otherwise work.${view === "friendly" ? " Enemy power figures are planner values; spans and ranges come from ODIN." : " Friendly EW uses generic presets: put in your EW officer's values."}</p>`;
+}
+
+function nominationSection(): string {
+  const n = result?.comms.nominations;
+  const roleWord: Record<Nomination["role"], string> = { cp: "CP", jammer: "Jammer", df: "DF site" };
+  let body = "";
+  if (n) {
+    if (!n.list.length) body = `<p class="note">${esc(n.note)}</p>`;
+    else
+      body = `<div class="scroll"><table><thead><tr><th>Role</th><th>Site</th><th>Grid (MGRS)</th><th class="num">km²</th><th class="num">To us (km)</th><th></th></tr></thead><tbody>${n.list
+        .map((x, i) => `<tr title="${esc(x.why)}"><td>${roleWord[x.role]}</td><td><b>${x.siteId}</b></td><td>${esc(mgrsOf(ptLL(x)))}</td><td class="num">${fmt(x.scoreKm2)}</td><td class="num">${fmt(x.nearestFriendlyKm, 1)}</td><td><button type="button" class="small" data-nom="${i}">Add</button></td></tr>`)
+        .join("")}</tbody></table></div>
+      <p class="note">km²: AO area a 10 m mast there sees (CP), our ${esc(scenario.comms.band ?? "VHF")} coverage it would jam (jammer, as ${esc(n.jammerId ? ewById(n.jammerId, "enemy").name : "none")}), or ground where it hears our field radio (DF, as ${esc(n.dfId ? ewById(n.dfId, "enemy").name : "none")}). Templated: high ground nearer his stations than ours, at least 5 km from our nearest station, within the system's stated range. Accept, move or delete each one; adding it puts it on the left.</p>`;
+  }
+  return `<h3>Likely enemy sites</h3>
+  ${n ? "" : `<p class="note">Templates enemy CPs, jammers and DF sites on high ground on his side, for the band in view.</p>`}
+  <div class="row"><button type="button" id="b-nom" ${running ? "disabled" : ""}>${n ? "Suggest again" : "Suggest likely enemy sites"}</button></div>
+  ${body}`;
+}
+
+function wireNominations() {
+  const b = document.getElementById("b-nom");
+  if (b) b.onclick = () => {
+    nominateNext = true;
+    run("comms");
+  };
+  const n = result?.comms.nominations;
+  document.querySelectorAll<HTMLButtonElement>("[data-nom]").forEach((btn) => {
+    btn.onclick = () => {
+      if (!n) return;
+      const x = n.list[Number(btn.dataset.nom)];
+      const grid = mgrsOf(ptLL(x));
+      if (x.role === "cp") scenario.enemyUnits.push({ name: `Enemy CP at ${x.siteId}`, grid, radio: "r168-25ue-mast" });
+      else {
+        const sys = x.role === "jammer" ? n.jammerId : n.dfId;
+        ewOf("enemy").push({ name: `${x.role === "jammer" ? "Jammer" : "DF"} at ${x.siteId}`, grid, system: sys ?? "leer2" });
+      }
+      btn.disabled = true;
+      unitsChanged();
+    };
+  });
 }
 
 /** Band picker and the settings that go with each band. */
@@ -742,7 +869,7 @@ function bandWords(c: SerializedResult["comms"]["friendly"], who: string): { tal
             note: `Satellite at azimuth ${fmt(c.sky.azDeg ?? 0)}° true, elevation ${fmt(c.sky.elDeg, 1)}° from the AO centre. ${c.sky.elDeg < 5 ? "That is below the 5° minimum, so the satellite can't be used from this AO." : "Masked where the terrain horizon in that direction is within 1° of the look angle."}`,
           };
     case "GNSS":
-      return { talk: "of the AO with at least 80% of the sky above 10° open", dead: "km² where terrain hides much of the sky: fewer satellites, worse fixes", note: `Mean open sky ${fmt(c.sky?.meanOpenPct ?? 0)}%. Terrain only; GNSS jamming (R-330Zh, L1 and L2) comes with the jamming overlay.` };
+      return { talk: "of the AO with at least 80% of the sky above 10° open", dead: "km² where terrain hides much of the sky: fewer satellites, worse fixes", note: `Mean open sky ${fmt(c.sky?.meanOpenPct ?? 0)}%. Terrain only here; jamming (for example R-330Zh on L1 and L2) is below.` };
     case "AIR":
       return { talk: `of the AO where ${who === "we" ? "our" : "the enemy's"} aircraft can talk to a ground station`, dead: "km² where no ground station reaches the aircraft", note: esc(c.fieldName) };
     case "HF":
@@ -821,13 +948,18 @@ map.on("click", (e) => {
   const g = mgrsOf(ll);
   const div = document.createElement("div");
   div.innerHTML = `<b>${esc(g)}</b><br><span style="color:#555">${ll[1].toFixed(5)}, ${ll[0].toFixed(5)}</span>
-    <div class="row" style="margin-top:6px"><button type="button" class="small" data-c="nw">Set NW corner</button><button type="button" class="small" data-c="se">Set SE corner</button><button type="button" class="small" data-c="unit">Friendly station</button><button type="button" class="small" data-c="enemy">Enemy station</button></div>`;
+    <div class="row" style="margin-top:6px"><button type="button" class="small" data-c="nw">Set NW corner</button><button type="button" class="small" data-c="se">Set SE corner</button><button type="button" class="small" data-c="unit">Friendly station</button><button type="button" class="small" data-c="enemy">Enemy station</button><button type="button" class="small" data-c="few">Our jammer or DF</button><button type="button" class="small" data-c="eew">Enemy jammer or DF</button></div>`;
   const pop = new maplibregl.Popup({ closeButton: true, maxWidth: "320px" }).setLngLat(e.lngLat).setDOMContent(div).addTo(map);
   div.querySelectorAll<HTMLButtonElement>("[data-c]").forEach((b) => {
     b.onclick = () => {
       if (b.dataset.c === "nw") scenario.ao.nw = g;
       else if (b.dataset.c === "se") scenario.ao.se = g;
       else if (b.dataset.c === "unit") scenario.friendlyUnits.push({ name: `Unit ${scenario.friendlyUnits.length + 1}`, grid: g });
+      else if (b.dataset.c === "few" || b.dataset.c === "eew") {
+        const side: Side = b.dataset.c === "few" ? "friendly" : "enemy";
+        const list = ewOf(side);
+        list.push({ name: `${side === "friendly" ? "EW" : "Enemy EW"} ${list.length + 1}`, grid: g, system: EW_SYSTEMS.find((x) => x.side === side)!.id });
+      }
       else scenario.enemyUnits.push({ name: `Enemy ${scenario.enemyUnits.length + 1}`, grid: g });
       pop.remove();
       if (b.dataset.c === "nw" || b.dataset.c === "se") {
@@ -872,6 +1004,16 @@ function addMarker(group: string, ll: LonLat, cls: string, label: string, popupH
 function drawUnits() {
   clearMarkers("units");
   clearMarkers("enemies");
+  clearMarkers("ew");
+  for (const side of ["friendly", "enemy"] as const) {
+    ewOf(side).forEach((e) => {
+      const ll = tryParse(e.grid);
+      if (!ll) return;
+      const sys = ewById(e.system, side);
+      const label = sys.jam ? "J" : "DF";
+      addMarker("ew", ll, `mk-ew ${side === "friendly" ? "f" : "e"}`, label, `<b>${esc(e.name)}</b> (${side === "friendly" ? "ours" : "enemy"})<br>${esc(mgrsOf(ll))}<br>${esc(sys.name)}<br><span style="color:#555">${esc(sys.source)}</span>`);
+    });
+  }
   for (const side of ["friendly", "enemy"] as const) {
     unitsOf(side).forEach((u, i) => {
       const ll = tryParse(u.grid);
@@ -913,6 +1055,12 @@ function drawComms() {
   }, 0.85);
   const anyStation = result.comms[view].placed.length > 0;
   rasterLayer("commsDead", (k) => (anyStation && mask[k] && !(net.margin[k] >= 0) ? (net.isolated[k] ? [140, 140, 140, 150] : [60, 60, 60, 120]) : null), 0.7);
+  // The other side's EW, hatched over this side's coverage: red where the enemy jams us, green where we jam him.
+  const e = c.ew;
+  const nx = grid.nx;
+  const hatch: [number, number, number, number] = view === "friendly" ? [192, 0, 26, 255] : [0, 160, 60, 255];
+  rasterLayer("jam", (k) => (e?.jammed[k] && ((Math.floor(k / nx) + (k % nx)) % 6 < 2) ? hatch : null), 0.95);
+  rasterLayer("df", (k) => (e?.heard[k] && ((Math.floor(k / nx) - (k % nx) + 6 * nx) % 9 === 0) ? [232, 180, 0, 255] : null), 0.95);
   applyLayers();
 }
 
@@ -963,6 +1111,15 @@ function drawResult() {
     const ll = ptLL(p);
     addMarker("highs", ll, "mk-hi", "", `<b>High point</b><br>${esc(mgrsOf(ll))}<br>${fmt(p.z)} m, ${fmt(p.reliefM)} m above its surroundings`);
   });
+  clearMarkers("noms");
+  const roleLabel = { cp: "CP?", jammer: "J?", df: "DF?" } as const;
+  const seen = new Map<string, string[]>();
+  for (const n of result.comms.nominations?.list ?? []) seen.set(n.siteId, [...(seen.get(n.siteId) ?? []), roleLabel[n.role]]);
+  for (const [id, roles] of seen) {
+    const n = result.comms.nominations!.list.find((x) => x.siteId === id)!;
+    const ll = ptLL(n);
+    addMarker("noms", ll, "mk-nom", roles.join(" "), `<b>Likely enemy site at ${id}</b><br>${esc(mgrsOf(ll))}<br>${roles.join(", ")}: suggested, not confirmed. Add it from Results.`);
+  }
   t.lowPoints.forEach((p) => {
     const ll = ptLL(p);
     addMarker("lows", ll, "mk-lo", "", `<b>Low point</b><br>${esc(mgrsOf(ll))}<br>${fmt(p.z)} m, ${fmt(p.reliefM)} m below its surroundings`);
@@ -972,10 +1129,10 @@ function drawResult() {
 
 function applyLayers() {
   if (!mapReady) return;
-  for (const id of ["comms", "commsDead", "dead", "coverage", "hillshade", "measures"] as const) {
+  for (const id of ["comms", "commsDead", "jam", "df", "dead", "coverage", "hillshade", "measures"] as const) {
     if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", layersOn[id] ? "visible" : "none");
   }
-  for (const g of ["kt", "highs", "lows", "units", "enemies", "measures"] as const) {
+  for (const g of ["kt", "highs", "lows", "units", "enemies", "measures", "ew", "noms"] as const) {
     for (const m of markers[g] ?? []) {
       if (layersOn[g]) m.addTo(map);
       else m.remove();

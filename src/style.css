@@ -133,3 +133,9 @@ table.rv mark { background: #ffe38a; }
 .cf-high { background: #1b7837; } .cf-medium { background: #b07a00; } .cf-low { background: #888; }
 .mk-cm { width: 12px; height: 12px; border-radius: 50%; background: #6a3d9a; border: 2px solid #fff; box-shadow: 0 0 0 1px #6a3d9a; }
 @media (max-width: 1100px) { .review { left: 8px; right: 8px; top: 60px; } }
+.mk-ew { min-width: 20px; height: 20px; border-radius: 50%; font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center; border: 2px solid #111; }
+.mk-ew.e { background: #ffd400; color: #8a0014; border-color: #b2182b; }
+.mk-ew.f { background: #ffd400; color: #00451e; border-color: #1b7837; }
+.mk-nom { padding: 1px 4px; height: 18px; font-size: 9px; font-weight: 700; background: rgba(255,255,255,0.9); color: #b2182b; border: 2px dashed #b2182b; border-radius: 3px; white-space: nowrap; }
+.warn-t { color: #8a6100; }
+h4 { margin: 10px 0 4px; font-size: 13px; }

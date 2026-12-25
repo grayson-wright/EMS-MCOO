@@ -64,7 +64,27 @@ import { AIR_LINKS, HF_DAY, HF_NIGHT, analyzeNet, chainRetrans, radioById, radio
 import { gnssSky, satcomMask } from "./sky";
 import type { Band } from "./scenario";
 import { toUtm } from "./geo";
-import type { UnitEntry } from "./scenario";
+import type { EwEntry, UnitEntry } from "./scenario";
+import { bestSystem, ewById, ewEffect, nominateEnemySites, type EwAsset, type EwEffect, type Nomination } from "./ew";
+
+function ewAssets(list: EwEntry[], side: Side, grid: Grid) {
+  const assets: EwAsset[] = [];
+  const placed: NonNullable<SideComms["ewPlaced"]> = [];
+  list.forEach((e, index) => {
+    let ll;
+    try {
+      ll = parseGrid(e.grid);
+    } catch {
+      return;
+    }
+    const [x, y] = toUtm(ll[0], ll[1], grid.frame);
+    const system = ewById(e.system, side);
+    const name = e.name || system.name.split(" (")[0];
+    assets.push({ name, x, y, system });
+    placed.push({ index, name, x, y, systemId: system.id });
+  });
+  return { assets, placed };
+}
 
 export interface SideComms {
   net: NetResult;
@@ -76,11 +96,17 @@ export interface SideComms {
   fieldName: string;
   /** SATCOM: look angle at the AO centre. GNSS: mean open sky. */
   sky?: { azDeg?: number; elDeg?: number; meanOpenPct?: number; satLon?: number | null };
+  /** What the other side's jammers and DF do to this side's net. */
+  ew?: EwEffect;
+  /** The other side's EW sites that could be placed. */
+  ewPlaced?: { index: number; name: string; x: number; y: number; systemId: string }[];
 }
 
 export interface CommsResult {
   friendly: SideComms;
   enemy: SideComms;
+  /** Likely enemy CP, jammer and DF sites, when asked for. */
+  nominations?: { list: Nomination[]; jammerId: string | null; dfId: string | null; note: string };
 }
 
 function stationsFor(units: UnitEntry[], _side: Side, grid: Grid, radioOf: (u: UnitEntry) => RadioProfile) {
@@ -105,7 +131,7 @@ export function defaultField(band: "VHF" | "UHF" | "HF", side: Side): string {
   return radioForBand(undefined, band, side).id;
 }
 
-export function runComms(s: Scenario, p1: Pick<Phase1Result, "grid" | "mask" | "terrain" | "ao">, progress?: (side: Side, d: number, t: number) => void): CommsResult {
+export function runComms(s: Scenario, p1: Pick<Phase1Result, "grid" | "mask" | "terrain" | "ao">, progress?: (side: Side, d: number, t: number) => void, opts: { nominate?: boolean } = {}): CommsResult {
   const k = s.keyTerrain.k;
   const band: Band = s.comms.band ?? "VHF";
   const grid = p1.grid;
@@ -116,11 +142,13 @@ export function runComms(s: Scenario, p1: Pick<Phase1Result, "grid" | "mask" | "
   });
   const centre = { lat: (p1.ao.north + p1.ao.south) / 2, lon: (p1.ao.east + p1.ao.west) / 2 };
 
+  const victim: Record<Side, { field: RadioProfile | null; stations: NetStation[] }> = { friendly: { field: null, stations: [] }, enemy: { field: null, stations: [] } };
   const one = (side: Side): SideComms => {
     const units = side === "friendly" ? s.friendlyUnits : s.enemyUnits;
 
     if (band === "SATCOM" || band === "GNSS") {
       const { placed, stations } = stationsFor(units, side, grid, (u) => radioById(u.radio, side));
+      victim[side] = { field: null, stations };
       const satLon = s.comms.satLon?.[side] ?? null;
       const r =
         band === "SATCOM"
@@ -155,6 +183,7 @@ export function runComms(s: Scenario, p1: Pick<Phase1Result, "grid" | "mask" | "
       const { placed, stations } = stationsFor(units, side, grid, () => link);
       const aircraft: RadioProfile = { ...link, id: `${link.id}@${alt}`, antennaM: alt, name: `Aircraft or UAS at ${alt} m above ground` };
       const net = analyzeNet(grid, p1.mask, side, stations, aircraft, k, (d, t) => progress?.(side, d, t), { allOnNet: true });
+      victim[side] = { field: aircraft, stations };
       return { net, placed, retrans: [], band, fieldName: `${link.name}; aircraft at ${alt} m above ground` };
     }
 
@@ -167,9 +196,44 @@ export function runComms(s: Scenario, p1: Pick<Phase1Result, "grid" | "mask" | "
     const fieldBase = radioById(fieldId, side);
     const field = tune(fieldBase.band === band ? fieldBase : radioForBand(undefined, band, side));
     const net = analyzeNet(grid, p1.mask, side, stations, field, k, (d, t) => progress?.(side, d, t));
+    victim[side] = { field, stations };
     const rtx = radioForBand(side === "friendly" ? "vhf-mast" : "r168-25ue-mast", band, side);
     const retrans = stations.length && band !== "HF" ? chainRetrans(grid, p1.mask, net, stations, candidates, rtx, field, k) : [];
     return { net, placed, retrans, band, fieldName: field.name };
   };
-  return { friendly: one("friendly"), enemy: one("enemy") };
+  const out: CommsResult = { friendly: one("friendly"), enemy: one("enemy") };
+
+  // EW: each side's jammers and DF against the other side's net on this band.
+  const ew = s.ew ?? { show: true, friendly: [], enemy: [] };
+  for (const side of ["friendly", "enemy"] as const) {
+    const other: Side = side === "friendly" ? "enemy" : "friendly";
+    const { assets, placed } = ewAssets(ew[other], other, grid);
+    const c = out[side];
+    c.ewPlaced = placed;
+    if (!assets.length || !c.placed.length) continue;
+    const v = victim[side];
+    c.ew = ewEffect(grid, p1.mask, band, side, c.net, v.field, v.stations, assets, k);
+  }
+
+  if (opts.nominate) {
+    const jam = bestSystem("enemy", band, victim.friendly.field, "jam");
+    const df = bestSystem("enemy", band, victim.friendly.field, "df");
+    const sites = p1.terrain.screened.map((c) => ({ x: c.x, y: c.y, z: c.z, id: c.id, seenKm2: c.seenKm2 }));
+    p1.terrain.highPoints.forEach((h, n) => {
+      if (!sites.some((c) => Math.hypot(c.x - h.x, c.y - h.y) < 2000)) sites.push({ x: h.x, y: h.y, z: h.z, id: `H${n + 1}`, seenKm2: 0 });
+    });
+    const fr = victim.friendly.stations;
+    const en = victim.enemy.stations;
+    let note = "";
+    let list: Nomination[] = [];
+    if (!fr.length || !en.length) note = "Enter at least one friendly and one enemy station first: his side of the line is the ground nearer his stations than ours.";
+    else {
+      list = nominateEnemySites(grid, p1.mask, sites, fr, en, out.friendly.net, victim.friendly.field, band, jam ?? ewById("leer2", "enemy"), df ?? ewById("leer2", "enemy"), 5, 3, k);
+      if (!jam) list = list.filter((n) => n.role !== "jammer");
+      if (!df) list = list.filter((n) => n.role !== "df");
+      if (!list.length) note = "No high ground on his side of the line is within reach of our stations.";
+    }
+    out.nominations = { list, jammerId: jam?.id ?? null, dfId: df?.id ?? null, note };
+  }
+  return out;
 }
