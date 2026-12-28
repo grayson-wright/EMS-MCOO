@@ -8,6 +8,8 @@ import { decodeTerrarium, TERRARIUM_URL, TILE, type TileFetcher } from "./core/t
 import type { TerrainResult } from "./core/terrainAnalysis";
 
 export interface WorkerRequest {
+  /** Comes back on every message about this run, so the page can ignore a run it has dropped. */
+  id: number;
   scenario: Scenario;
   /** "comms" re-uses the cached terrain when the AO and terrain settings are unchanged. */
   kind: "all" | "comms";
@@ -21,9 +23,9 @@ export type PackRequest = { pack: "get" } | { pack: "put"; tiles: [string, Array
 export type WorkerStage = Stage | "friendly" | "enemy";
 
 export type WorkerMessage =
-  | { type: "progress"; stage: WorkerStage; done: number; total: number }
-  | { type: "error"; message: string }
-  | { type: "done"; result: SerializedResult }
+  | { type: "progress"; id: number; stage: WorkerStage; done: number; total: number }
+  | { type: "error"; id: number; message: string }
+  | { type: "done"; id: number; result: SerializedResult }
   | { type: "pack"; tiles: [string, ArrayBuffer | null][]; loaded?: number };
 
 export interface SerializedResult {
@@ -69,6 +71,8 @@ const browserFetcher: TileFetcher = async (z, x, y) => {
 };
 
 let cache: { key: string; p1: Phase1Result } | null = null;
+/** The newest run asked for. An older one still going stops once its terrain is done. */
+let latest = 0;
 const terrainKey = (s: Scenario) => JSON.stringify([s.ao, s.terrain, s.keyTerrain, s.keyTerrainSites]);
 
 self.onmessage = async (e: MessageEvent<WorkerRequest | PackRequest>) => {
@@ -78,6 +82,8 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PackRequest>) => {
     post({ type: "pack", tiles: e.data.pack === "get" ? [...tiles] : [], loaded: e.data.pack === "put" ? e.data.tiles.length : undefined });
     return;
   }
+  const id = e.data.id;
+  latest = id;
   try {
     const s = e.data.scenario;
     let lastPost = 0;
@@ -85,13 +91,14 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PackRequest>) => {
       const now = performance.now();
       if (done === total || now - lastPost > 100) {
         lastPost = now;
-        post({ type: "progress", stage, done, total });
+        post({ type: "progress", id, stage, done, total });
       }
     };
     const key = terrainKey(s);
     if (e.data.kind === "all" || !cache || cache.key !== key) {
       cache = { key, p1: await runPhase1(s, browserFetcher, progress) };
     }
+    if (id !== latest) return;
     const r = cache.p1;
     const comms = runComms(s, r, (side, d, t) => progress(side, d, t), { nominate: e.data.nominate });
     const g = r.grid;
@@ -108,8 +115,8 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PackRequest>) => {
       terrain: r.terrain,
       comms,
     };
-    post({ type: "done", result });
+    post({ type: "done", id, result });
   } catch (err) {
-    post({ type: "error", message: err instanceof Error ? err.message : String(err) });
+    post({ type: "error", id, message: err instanceof Error ? err.message : String(err) });
   }
 };

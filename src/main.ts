@@ -258,6 +258,7 @@ function showReview() {
   $("rv-apply").onclick = () => {
     const r = applyReview(scenario);
     el.hidden = true;
+    dropRun();
     clearResult();
     store();
     renderPanel();
@@ -434,6 +435,7 @@ function wirePanel() {
     try {
       scenario = readScenario(JSON.parse(await f.text()));
       hits = [];
+      dropRun();
       clearResult();
       store();
       renderPanel();
@@ -448,11 +450,12 @@ function wirePanel() {
       const res = await fetch(`${import.meta.env.BASE_URL}examples/blue-ridge-gap.ems-mcoo.json`);
       scenario = readScenario(await res.json());
       hits = [];
+      dropRun();
       clearResult();
       store();
       renderPanel();
       fitAo();
-      setStatus(`Loaded the example exercise "${scenario.name}". Press Run terrain analysis.`);
+      setStatus(`Loaded the example exercise "${scenario.name}". Press Run the analysis.`);
     } catch {
       setStatus("The example did not load. Check the connection and try again.", true);
     }
@@ -461,6 +464,7 @@ function wirePanel() {
     if (!confirmReset()) return;
     scenario = newScenario();
     hits = [];
+    dropRun();
     clearResult();
     store();
     renderPanel();
@@ -523,6 +527,15 @@ function setStatus(text: string, err = false, frac?: number) {
 let worker: Worker | null = null;
 let rerunComms = false;
 let nominateNext = false;
+let runId = 0;
+/** The scenario is being replaced: forget any run still going, so its results can't land on the new one. */
+function dropRun() {
+  runId++;
+  running = false;
+  rerunComms = false;
+  nominateNext = false;
+  clearTimeout(commsTimer);
+}
 function run(kind: "all" | "comms" = "all") {
   const { ao } = currentAo();
   if (!ao) return;
@@ -532,6 +545,7 @@ function run(kind: "all" | "comms" = "all") {
     return;
   }
   running = true;
+  const id = ++runId;
   if (kind === "all") clearResult();
   renderPanel();
   worker ??= new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
@@ -539,7 +553,7 @@ function run(kind: "all" | "comms" = "all") {
   const weights: Record<WorkerStage, [number, number]> = { ao: [0, 0.02], tiles: [0.02, 0.3], grid: [0.32, 0.13], terrain: [0.45, 0.25], friendly: [0.7, 0.15], enemy: [0.85, 0.15] };
   worker.onmessage = (e: MessageEvent<WorkerMessage>) => {
     const m = e.data;
-    if (m.type === "pack") return;
+    if (m.type === "pack" || m.id !== runId) return;
     if (m.type === "progress") {
       const [a, w] = weights[m.stage];
       setStatus(`${STAGE_TEXT[m.stage]}${m.stage === "friendly" || m.stage === "enemy" ? ` on ${scenario.comms.band ?? "VHF"}` : ""} (${m.done} of ${m.total})`, false, a + (w * m.done) / Math.max(m.total, 1));
@@ -573,7 +587,7 @@ function run(kind: "all" | "comms" = "all") {
   };
   const nominate = nominateNext;
   nominateNext = false;
-  worker.postMessage({ scenario: JSON.parse(JSON.stringify(scenario)), kind, nominate });
+  worker.postMessage({ id, scenario: JSON.parse(JSON.stringify(scenario)), kind, nominate });
 }
 
 function clearResult() {
