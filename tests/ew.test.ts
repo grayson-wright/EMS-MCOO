@@ -46,6 +46,14 @@ describe("jamming and DF", () => {
     const behind = ewEffect(g, ao, "VHF", "friendly", net, field, ours, [{ name: "J", x: 530000, y: 4305000, system: ewById("leer2", "enemy") }]);
     expect(behind.jammedKm2).toBeLessThan(near.jammedKm2 / 2);
   });
+  it("needs line of sight: a jammer and DF site at the foot of the far side of the ridge reach nothing on our side of it", () => {
+    const e = ewEffect(g, ao, "VHF", "friendly", net, field, ours, [{ name: "J", x: 523000, y: 4305000, system: ewById("leer2", "enemy") }]);
+    // It still sees the crest and the far face, which our net reaches, but nothing on our side of the crest.
+    const west = (a: Uint8Array) => a.some((v, kk) => v === 1 && g.x(kk % g.nx) < 519500);
+    expect(west(e.jammed)).toBe(false);
+    expect(west(e.heard)).toBe(false);
+    for (const s of e.stations) expect(s.jammedBy.concat(s.heardBy)).toEqual([]);
+  });
   it("reports a system that can't reach the band", () => {
     const e = ewEffect(g, ao, "VHF", "friendly", net, field, ours, [{ name: "HFJ", x: 516000, y: 4305000, system: ewById("jn1601", "enemy") }]);
     expect(e.outOfBand).toEqual(["HFJ"]);
@@ -59,10 +67,10 @@ describe("jamming and DF", () => {
   it("nominates enemy sites only on his side of the line", () => {
     const sites = [
       { id: "W", x: 508000, y: 4305000, z: 100, seenKm2: 300 },
-      { id: "Crest", x: 520500, y: 4305000, z: 580, seenKm2: 380 },
+      { id: "Crest", x: 520000, y: 4305000, z: 600, seenKm2: 380 },
       { id: "E", x: 532000, y: 4305000, z: 100, seenKm2: 200 },
     ];
-    const enemy = [{ name: "Enemy CP", x: 528000, y: 4305000 }];
+    const enemy = [{ name: "Enemy CP", x: 527000, y: 4305000 }];
     const noms = nominateEnemySites(g, ao, sites, ours, enemy, net, field, "VHF", ewById("leer2", "enemy"), ewById("leer2", "enemy"));
     expect(noms.some((n) => n.siteId === "W")).toBe(false);
     expect(noms.find((n) => n.role === "cp")?.siteId).toBe("Crest");

@@ -87,7 +87,9 @@ small fictional AO to try.
   station keeps its radio class (manpack, vehicle or mast). Cellular is not modelled (no tower data).
 - Jamming: a radio is jammed where the jammer's power at it (ERP less the same terrain loss model, inside the
   system's frequency span and stated range) is at least the wanted signal (J/S ≥ 0 dB), and only where the net would
-  otherwise work. A station is judged on its own link to the net. GNSS: J above −130 dBm + 30 dB tolerance. SATCOM:
+  otherwise work. Above HF, jamming and DF also need line of sight from the EW antenna to the radio (the same terrain
+  test as key terrain), so a ridge between them blocks both; HF is left without it because its sky wave reaches past
+  ridges. A station is judged on its own link to the net. GNSS: J above −130 dBm + 30 dB tolerance. SATCOM:
   J less 10 dB off-axis rejection above a −125 dBm downlink. DF: a field radio is heard where its signal reaches the
   DF antenna above the site's sensitivity, within range. Enemy systems (Leer-2, R-330Zh, JN-1105A, JN-1601) take
   frequency spans and ranges from ODIN WEG cards through the planning cell's library; their power, and ranges ODIN
