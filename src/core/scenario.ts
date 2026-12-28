@@ -61,6 +61,8 @@ export interface Scenario {
     marginKm: number;
   };
   keyTerrain: KeyTerrainSettings;
+  /** The planner's own key terrain: sites added by name and grid, and grids of screened sites ruled out. */
+  keyTerrainSites?: { added: { name: string; grid: string }[]; excluded: string[] };
   /** Friendly stations on the net. The first is net control. */
   friendlyUnits: UnitEntry[];
   /** Enemy stations entered by the student or instructor (fictional). The first is net control. */
@@ -115,7 +117,9 @@ export function readScenario(obj: unknown): Scenario {
     schema: SCENARIO_SCHEMA,
     ao: { ...base.ao, ...(o.ao ?? {}) },
     terrain: { ...base.terrain, ...(o.terrain ?? {}) },
-    keyTerrain: { ...base.keyTerrain, ...(o.keyTerrain ?? {}) },
+    // Screening density is the app's, not the file's, so older files get today's screening.
+    keyTerrain: { ...base.keyTerrain, ...(o.keyTerrain ?? {}), pool: base.keyTerrain.pool, windowM: base.keyTerrain.windowM, sepM: base.keyTerrain.sepM },
+    keyTerrainSites: { added: Array.isArray(o.keyTerrainSites?.added) ? o.keyTerrainSites!.added : [], excluded: Array.isArray(o.keyTerrainSites?.excluded) ? o.keyTerrainSites!.excluded : [] },
     friendlyUnits: Array.isArray(o.friendlyUnits) ? o.friendlyUnits : [],
     enemyUnits: Array.isArray(o.enemyUnits) ? o.enemyUnits : [],
     measures: Array.isArray(o.measures) ? o.measures : [],

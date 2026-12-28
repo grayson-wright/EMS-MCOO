@@ -69,7 +69,7 @@ const browserFetcher: TileFetcher = async (z, x, y) => {
 };
 
 let cache: { key: string; p1: Phase1Result } | null = null;
-const terrainKey = (s: Scenario) => JSON.stringify([s.ao, s.terrain, s.keyTerrain]);
+const terrainKey = (s: Scenario) => JSON.stringify([s.ao, s.terrain, s.keyTerrain, s.keyTerrainSites]);
 
 self.onmessage = async (e: MessageEvent<WorkerRequest | PackRequest>) => {
   const post = (m: WorkerMessage) => (self as unknown as Worker).postMessage(m);

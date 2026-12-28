@@ -55,7 +55,7 @@ export function buildBrief(s: Scenario, r: SerializedResult, mgrs: (p: { x: numb
       title: "EMS key terrain",
       points: [
         `Ranked by how much of the AO a ${s.keyTerrain.mastM} m mast there sees.`,
-        ...kt.map((k) => `<b>${k.id}</b> at ${esc(mgrs(k))}, ${fmt(k.z)} m: sees ${fmt(k.seenKm2)} km² (${fmt(k.seenPct, 1)}% of the AO)${k.inAo ? "" : ", outside the AO"}.`),
+        ...kt.map((k) => `<b>${k.id}${k.name ? ` ${esc(k.name)}` : ""}</b> at ${esc(mgrs(k))}, ${fmt(k.z)} m: sees ${fmt(k.seenKm2)} km² (${fmt(k.seenPct, 1)}% of the AO)${k.inAo ? "" : ", outside the AO"}.`),
         "Whoever holds this ground talks, jams and listens farther. Expect the enemy to want it too.",
       ],
       view: "friendly",
@@ -85,7 +85,7 @@ export function buildBrief(s: Scenario, r: SerializedResult, mgrs: (p: { x: numb
         title: "Retrans plan",
         points: [
           "Sites chosen one at a time; each links to the net as it stands, including the retrans before it.",
-          ...c.retrans.map((p) => `<b>${p.step}. ${p.siteId}</b> at ${esc(mgrs(p))}: adds ${fmt(p.gainKm2)} km², links to ${esc(p.linksTo)} (${fmt(p.linkDb)} dB).`),
+          ...c.retrans.map((p) => `<b>${p.step}. ${p.siteId}${r.terrain.screened.find((k) => k.id === p.siteId)?.name ? ` ${esc(r.terrain.screened.find((k) => k.id === p.siteId)!.name)}` : ""}</b> at ${esc(mgrs(p))}: adds ${fmt(p.gainKm2)} km², links to ${esc(p.linksTo)} (${fmt(p.linkDb)} dB).`),
         ],
         view: "friendly",
         layers: ["comms", "commsDead", "units", "kt"],

@@ -129,19 +129,34 @@ export const DEAD_ZONE_ANGLE_DEG = 1.5;
 export interface KeyTerrainSettings {
   count: number;
   pool: number;
+  /** A summit must be the highest ground within this radius (m), and screened summits are this far apart (m). */
+  windowM?: number;
+  sepM?: number;
   mastM: number;
   rxM: number;
   rangeKm: number;
   k: number;
 }
 
-export const DEFAULT_KEY_TERRAIN: KeyTerrainSettings = { count: 8, pool: 25, mastM: 10, rxM: 2, rangeKm: 30, k: 4 / 3 };
+// Summits are screened 1 km apart in a 2 km spacing so that lower named knobs next to a higher ridge are considered:
+// planners pick those (Grayson's review of the example, 28 Dec 2026), and they see about as much of the AO.
+export const DEFAULT_KEY_TERRAIN: KeyTerrainSettings = { count: 8, pool: 60, windowM: 1000, sepM: 2000, mastM: 10, rxM: 2, rangeKm: 30, k: 4 / 3 };
+
+/** Sites the planner adds by name, and ground the planner rules out (UTM metres). */
+export interface PlannerSites {
+  added: { name: string; x: number; y: number }[];
+  excluded: { x: number; y: number }[];
+}
+/** A screened summit this close to a ruled-out point is dropped (m). */
+export const EXCLUDE_RADIUS_M = 1500;
 
 export interface KeyTerrainSite extends TerrainPoint {
   id: string;
   seenKm2: number;
   seenPct: number;
   inAo: boolean;
+  /** Name the planner gave a site they added. */
+  name?: string;
 }
 
 export interface TerrainResult {
@@ -170,7 +185,7 @@ export interface TerrainResult {
  * Screen the AO's high ground. Each candidate peak gets a viewshed from a mast of `mastM` to receivers at `rxM`
  * out to `rangeKm`; peaks are ranked by the AO area they see. Dead zones are AO cells no screened peak can see.
  */
-export function analyzeTerrain(grid: Grid, ao: Uint8Array, s: KeyTerrainSettings, onProgress?: (done: number, total: number) => void): TerrainResult {
+export function analyzeTerrain(grid: Grid, ao: Uint8Array, s: KeyTerrainSettings, onProgress?: (done: number, total: number) => void, planner: PlannerSites = { added: [], excluded: [] }): TerrainResult {
   const { nx, ny, Z } = grid;
   let zMin = Infinity;
   let zMax = -Infinity;
@@ -191,7 +206,23 @@ export function analyzeTerrain(grid: Grid, ao: Uint8Array, s: KeyTerrainSettings
   const e = Math.max(1, Math.floor(2000 / grid.cell));
   const inner = new Uint8Array(Z.length);
   for (let i = e; i < ny - e; i++) for (let j = e; j < nx - e; j++) inner[i * nx + j] = 1;
-  const peaks = localPeaks(grid, inner, 2500, s.pool, 4000, 30);
+  const ruledOut = (p: { x: number; y: number }) => planner.excluded.some((e) => Math.hypot(e.x - p.x, e.y - p.y) < EXCLUDE_RADIUS_M);
+  const found = localPeaks(grid, inner, s.windowM ?? 2500, s.pool, s.sepM ?? 4000, 30).filter((p) => !ruledOut(p));
+  // A planner's site replaces any screened summit within the screening spacing of it.
+  // The mast goes on the summit: take the highest cell within 250 m of the grid the planner gave.
+  const added: (TerrainPoint & { name: string })[] = planner.added.map((a) => {
+    let best = { x: a.x, y: a.y, z: grid.sample(a.x, a.y) };
+    const r = Math.max(1, Math.round(250 / grid.cell));
+    for (let di = -r; di <= r; di++)
+      for (let dj = -r; dj <= r; dj++) {
+        const x = a.x + dj * grid.cell;
+        const y = a.y + di * grid.cell;
+        const z = grid.sample(x, y);
+        if (z > best.z) best = { x, y, z };
+      }
+    return { ...best, reliefM: 0, name: a.name };
+  });
+  const peaks: (TerrainPoint & { name?: string })[] = [...added, ...found.filter((p) => !added.some((a) => Math.hypot(a.x - p.x, a.y - p.y) < (s.sepM ?? 2000)))];
   const coverage = new Uint8Array(Z.length);
   const screened: KeyTerrainSite[] = [];
   peaks.forEach((p, n) => {
@@ -210,6 +241,9 @@ export function analyzeTerrain(grid: Grid, ao: Uint8Array, s: KeyTerrainSettings
   });
   screened.sort((a, b) => b.seenKm2 - a.seenKm2);
   screened.forEach((site, n) => (site.id = `K${n + 1}`));
+  // Planner sites always make the list, whatever their rank.
+  const keyTerrain = screened.slice(0, s.count);
+  for (const site of screened) if (site.name && !keyTerrain.includes(site)) keyTerrain.push(site);
   let uncovered = 0;
   for (let k = 0; k < Z.length; k++) if (ao[k] && coverage[k] === 0) uncovered++;
   const dead = maskedGround(grid, s.rxM, 5000, 16, DEAD_ZONE_ANGLE_DEG, 0.75, s.k);
@@ -223,9 +257,9 @@ export function analyzeTerrain(grid: Grid, ao: Uint8Array, s: KeyTerrainSettings
     zMeanAo: nAo ? sum / nAo : 0,
     waterPctAo: nAo ? (100 * water) / nAo : 0,
     aoCellsKm2,
-    highPoints: [...peaks].sort((a, b) => b.z - a.z).slice(0, 10),
+    highPoints: [...found].sort((a, b) => b.z - a.z).slice(0, 10),
     lowPoints: lows.slice(0, 10),
-    keyTerrain: screened.slice(0, s.count),
+    keyTerrain,
     screened,
     coverage,
     uncoveredKm2: uncovered * grid.cellKm2,

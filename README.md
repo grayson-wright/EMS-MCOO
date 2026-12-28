@@ -33,7 +33,11 @@ service, and nothing the student enters is sent anywhere. The only downloads are
    - high points and low points;
    - dead zones: masked ground such as draws and valleys, where a 2 m antenna's horizon is above 1.5° in at least
      12 of 16 directions within 5 km;
-   - EMS key terrain: hilltops and ridgelines ranked by how much of the AO a 10 m mast there can see, out to 30 km.
+   - EMS key terrain: summits ranked by how much of the AO a 10 m mast there can see, out to 30 km. Every summit
+     that is the highest ground within 1 km is screened, 2 km apart, so lower named knobs beside a higher ridge are
+     considered. *Don't use* rules a site out (nothing within 1.5 km is offered again); *Add a site you know* puts
+     a named site on the list, with the mast on the highest cell within 250 m of the grid. The retrans plan uses
+     the list as you leave it. The example carries Grayson's review of its sites.
 4. **Stations and VHF.** Enter friendly stations (the first is net control) and fictional enemy stations with their
    radios. *Friendly view* shows in green where a radio in the field can talk to a station that is on the net;
    *Enemy view* shows the same for the enemy in red. Grey is comms dead zones. A station only joins the net if a chain

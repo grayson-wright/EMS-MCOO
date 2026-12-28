@@ -14,7 +14,6 @@
   },
   "keyTerrain": {
     "count": 8,
-    "pool": 25,
     "mastM": 10,
     "rxM": 2,
     "rangeKm": 30,
@@ -85,6 +84,33 @@
         "grid": "18S TJ 6500 6000",
         "system": "r330zh"
       }
+    ]
+  },
+  "keyTerrainSites": {
+    "added": [
+      {
+        "name": "Maryland Heights",
+        "grid": "18S TJ 6589 5813"
+      },
+      {
+        "name": "High Knob",
+        "grid": "18S TJ 8535 7102"
+      },
+      {
+        "name": "Monument Knob",
+        "grid": "18S TJ 7448 7562"
+      },
+      {
+        "name": "Bob's Hill",
+        "grid": "18S TJ 8868 8626"
+      }
+    ],
+    "excluded": [
+      "18S TJ 7865 8665",
+      "18S TJ 6845 6335",
+      "18S TJ 8515 7455",
+      "18S TJ 7515 7455",
+      "18S TJ 8455 9705"
     ]
   }
 }

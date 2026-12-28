@@ -6,7 +6,7 @@ import { parseGrid } from "./gridFinder";
 import { aoMask, despike, fillElevation, gridForAo, type Grid } from "./grid";
 import type { Scenario } from "./scenario";
 import { chooseZoom, TerrariumDem, type TileFetcher } from "./terrarium";
-import { analyzeTerrain, type TerrainResult } from "./terrainAnalysis";
+import { analyzeTerrain, EXCLUDE_RADIUS_M, type PlannerSites, type TerrainResult } from "./terrainAnalysis";
 import { fromUtm } from "./geo";
 
 export type Stage = "ao" | "tiles" | "grid" | "terrain";
@@ -50,8 +50,32 @@ export async function runPhase1(s: Scenario, fetcher: TileFetcher, progress?: Pr
   fillElevation(grid, (lon, lat) => dem.elev(lon, lat), 1, (i) => progress?.("grid", i + 1, grid.ny));
   const despiked = despike(grid);
   const mask = aoMask(grid, ao);
-  const terrain = analyzeTerrain(grid, mask, s.keyTerrain, (d, t) => progress?.("terrain", d, t));
+  const terrain = analyzeTerrain(grid, mask, s.keyTerrain, (d, t) => progress?.("terrain", d, t), plannerSites(s, grid));
   return { ao, grid, mask, zoom, tilesFetched: dem.fetched, tilesMissing: dem.missing, despiked, terrain };
+}
+
+/** The planner's added and ruled-out key terrain, in the grid's UTM frame; unreadable grids are skipped. */
+export function plannerSites(s: Scenario, grid: Grid): PlannerSites {
+  const at = (g: string) => {
+    try {
+      const ll = parseGrid(g);
+      const [x, y] = toUtm(ll[0], ll[1], grid.frame);
+      return { x, y };
+    } catch {
+      return null;
+    }
+  };
+  const ks = s.keyTerrainSites ?? { added: [], excluded: [] };
+  return {
+    added: ks.added.flatMap((a) => {
+      const p = at(a.grid);
+      return p ? [{ name: a.name || "Planner site", ...p }] : [];
+    }),
+    excluded: ks.excluded.flatMap((g) => {
+      const p = at(g);
+      return p ? [p] : [];
+    }),
+  };
 }
 
 export function pointLonLat(grid: Grid, x: number, y: number) {
@@ -136,9 +160,13 @@ export function runComms(s: Scenario, p1: Pick<Phase1Result, "grid" | "mask" | "
   const band: Band = s.comms.band ?? "VHF";
   const grid = p1.grid;
   // Every screened hilltop, plus the highest points, so a chain can find a relay site that isn't top-ranked on its own.
-  const candidates = p1.terrain.screened.slice(0, 12).map((c) => ({ x: c.x, y: c.y, z: c.z, id: c.id }));
+  // The planner's own sites always count; ground the planner ruled out never does.
+  const ruled = plannerSites(s, grid).excluded;
+  const ok = (p: { x: number; y: number }) => !ruled.some((e) => Math.hypot(e.x - p.x, e.y - p.y) < EXCLUDE_RADIUS_M);
+  const named = p1.terrain.screened.filter((c) => c.name);
+  const candidates = [...named, ...p1.terrain.screened.filter((c) => !c.name).slice(0, 12)].map((c) => ({ x: c.x, y: c.y, z: c.z, id: c.id }));
   p1.terrain.highPoints.forEach((h, n) => {
-    if (!candidates.some((c) => Math.hypot(c.x - h.x, c.y - h.y) < 2000)) candidates.push({ x: h.x, y: h.y, z: h.z, id: `H${n + 1}` });
+    if (ok(h) && !candidates.some((c) => Math.hypot(c.x - h.x, c.y - h.y) < 2000)) candidates.push({ x: h.x, y: h.y, z: h.z, id: `H${n + 1}` });
   });
   const centre = { lat: (p1.ao.north + p1.ao.south) / 2, lon: (p1.ao.east + p1.ao.west) / 2 };
 
@@ -218,7 +246,7 @@ export function runComms(s: Scenario, p1: Pick<Phase1Result, "grid" | "mask" | "
   if (opts.nominate) {
     const jam = bestSystem("enemy", band, victim.friendly.field, "jam");
     const df = bestSystem("enemy", band, victim.friendly.field, "df");
-    const sites = p1.terrain.screened.map((c) => ({ x: c.x, y: c.y, z: c.z, id: c.id, seenKm2: c.seenKm2 }));
+    const sites = p1.terrain.screened.slice(0, 25).map((c) => ({ x: c.x, y: c.y, z: c.z, id: c.id, seenKm2: c.seenKm2 }));
     p1.terrain.highPoints.forEach((h, n) => {
       if (!sites.some((c) => Math.hypot(c.x - h.x, c.y - h.y) < 2000)) sites.push({ x: h.x, y: h.y, z: h.z, id: `H${n + 1}`, seenKm2: 0 });
     });

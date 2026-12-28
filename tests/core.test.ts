@@ -133,6 +133,17 @@ describe("terrain analysis", () => {
     expect(r.keyTerrain[0].seenPct).toBeGreaterThan(0);
     expect(r.uncoveredPct).toBeLessThan(100);
   });
+  it("drops a site the planner rules out and keeps one they add, on its summit", () => {
+    const peak = { x: g.x(50), y: g.y(50) };
+    const r = analyzeTerrain(g, all, { ...DEFAULT_KEY_TERRAIN, rangeKm: 15 }, undefined, {
+      added: [{ name: "Small hill", x: g.x(110) + 150, y: g.y(110) }],
+      excluded: [peak],
+    });
+    expect(r.keyTerrain.some((k) => Math.hypot(k.x - peak.x, k.y - peak.y) < 1500)).toBe(false);
+    const hill = r.keyTerrain.find((k) => k.name === "Small hill")!;
+    expect(hill).toBeTruthy();
+    expect(g.index(hill.x, hill.y)).toEqual([110, 110]);
+  });
   it("marks a narrow valley as masked ground but not the open plain", () => {
     const v = flatGrid(81, 100, 200);
     for (let i = 0; i < 81; i++) for (let j = 36; j <= 44; j++) v.Z[i * 81 + j] = 200 - 80 * (1 - Math.abs(j - 40) / 4);

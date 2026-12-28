@@ -595,6 +595,12 @@ function ptLL(p: { x: number; y: number }): LonLat {
   return grid!.lonLat(...grid!.index(p.x, p.y));
 }
 
+/** " Maryland Heights" for a site the planner named, else "". */
+function siteName(id: string) {
+  const n = result?.terrain.screened.find((k) => k.id === id)?.name;
+  return n ? ` ${esc(n)}` : "";
+}
+
 function renderResults() {
   const el = $("results");
   if (!result || !grid) {
@@ -655,7 +661,7 @@ function renderResults() {
     c.retrans.length
       ? `<p class="note">Sites on key terrain (K) or high points (H), chosen one at a time with a mast-mounted ${view === "friendly" ? "retrans" : "R-168-25UE"}: each links to the net as it stands, including the retrans before it, and adds the most AO coverage. Add them in order.</p>
     <div class="scroll"><table><thead><tr><th>#</th><th>Site</th><th>Grid (MGRS)</th><th class="num">Adds (km²)</th><th>Links to</th><th></th></tr></thead><tbody>${c.retrans
-      .map((r, i) => `<tr><td>${r.step}</td><td><b>${r.siteId}</b></td><td>${esc(mgrsOf(ptLL(r)))}</td><td class="num">${fmt(r.gainKm2)}</td><td>${esc(r.linksTo)} (${fmt(r.linkDb)} dB)</td><td><button type="button" class="small" data-rtx="${i}">Add</button></td></tr>`)
+      .map((r, i) => `<tr><td>${r.step}</td><td><b>${r.siteId}</b>${siteName(r.siteId)}</td><td>${esc(mgrsOf(ptLL(r)))}</td><td class="num">${fmt(r.gainKm2)}</td><td>${esc(r.linksTo)} (${fmt(r.linkDb)} dB)</td><td><button type="button" class="small" data-rtx="${i}">Add</button></td></tr>`)
       .join("")}</tbody></table></div>
     ${c.retrans.length > 1 ? `<div class="row"><button type="button" class="small" id="b-rtx-all">Add all ${c.retrans.length}</button></div>` : ""}`
       : `<p class="note">No hilltop links to the net and adds coverage. Move a station, add one in between, or check the radios.</p>`
@@ -693,11 +699,16 @@ function renderResults() {
   </div>
 
   <h3>EMS key terrain</h3>
-  <p class="note">Ranked by AO area a ${k.mastM} m mast sees, to antennas at ${k.rxM} m, out to ${k.rangeKm} km. Click a row to fly there.</p>
+  <p class="note">Ranked by AO area a ${k.mastM} m mast sees, to antennas at ${k.rxM} m, out to ${k.rangeKm} km. Click a row to fly there. You know the ground: rule out a site you wouldn't use, or add one you would. The retrans plan and the rest of the analysis use your list.</p>
   <div class="scroll"><table>
-    <thead><tr><th>Site</th><th>Grid (MGRS)</th><th class="num">Elev (m)</th><th class="num">Sees (km²)</th><th class="num">% AO</th></tr></thead>
-    <tbody>${t.keyTerrain.map((s) => `<tr class="pick" data-fly="${s.id}"><td><b>${s.id}</b>${s.inAo ? "" : " <span class='note'>(outside AO)</span>"}</td><td>${esc(mgrsOf(ptLL(s)))}</td><td class="num">${fmt(s.z)}</td><td class="num">${fmt(s.seenKm2)}</td><td class="num">${fmt(s.seenPct, 1)}</td></tr>`).join("")}</tbody>
+    <thead><tr><th>Site</th><th>Grid (MGRS)</th><th class="num">Elev (m)</th><th class="num">Sees (km²)</th><th class="num">% AO</th><th></th></tr></thead>
+    <tbody>${t.keyTerrain.map((s) => `<tr class="pick" data-fly="${s.id}"><td><b>${s.id}</b>${s.name ? ` ${esc(s.name)}` : ""}${s.inAo ? "" : " <span class='note'>(outside AO)</span>"}</td><td>${esc(mgrsOf(ptLL(s)))}</td><td class="num">${fmt(s.z)}</td><td class="num">${fmt(s.seenKm2)}</td><td class="num">${fmt(s.seenPct, 1)}</td><td>${s.name ? `<button type="button" class="small" data-ktdel="${esc(s.name)}">Remove</button>` : `<button type="button" class="small" data-ktout="${s.id}" title="Rule this site out">Don't use</button>`}</td></tr>`).join("")}</tbody>
   </table></div>
+  <div class="two">
+    <div><label for="kt-name">Add a site you know: name</label><input id="kt-name" type="text" placeholder="Maryland Heights"></div>
+    <div><label for="kt-grid">Grid (MGRS or lat/long)</label><input id="kt-grid" type="text" placeholder="18S TJ 6595 5638"></div>
+  </div>
+  <div class="row"><button type="button" class="small" id="b-kt-add">Add the site</button>${(scenario.keyTerrainSites?.excluded.length ?? 0) ? `<button type="button" class="small" id="b-kt-reset">Use the ${scenario.keyTerrainSites!.excluded.length} ruled-out site${scenario.keyTerrainSites!.excluded.length > 1 ? "s" : ""} again</button>` : ""}</div>
   <div class="row"><button type="button" id="b-csv">Download key terrain (CSV)</button></div>
 
   <h3>High points</h3>
@@ -744,6 +755,39 @@ function renderResults() {
   if (all) all.onclick = () => {
     for (const p of c.retrans) if (!units.some((u) => u.name === `RTX at ${p.siteId}`)) addRtx(p);
     unitsChanged();
+  };
+  const ks = () => (scenario.keyTerrainSites ??= { added: [], excluded: [] });
+  const terrainChanged = () => {
+    store();
+    setStatus("Re-screening key terrain with your changes…");
+    run("comms");
+  };
+  el.querySelectorAll<HTMLButtonElement>("[data-ktout]").forEach((b) => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const site = t.keyTerrain.find((x) => x.id === b.dataset.ktout)!;
+      ks().excluded.push(mgrsOf(ptLL(site)));
+      terrainChanged();
+    };
+  });
+  el.querySelectorAll<HTMLButtonElement>("[data-ktdel]").forEach((b) => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      ks().added = ks().added.filter((a) => a.name !== b.dataset.ktdel);
+      terrainChanged();
+    };
+  });
+  $("b-kt-add").onclick = () => {
+    const name = ($("kt-name") as HTMLInputElement).value.trim();
+    const g = ($("kt-grid") as HTMLInputElement).value.trim();
+    if (!tryParse(g)) return setStatus("That grid can't be read. Use MGRS (18S TJ 6595 5638) or lat/long (39.34, -77.72).", true);
+    ks().added.push({ name: name || `Site ${ks().added.length + 1}`, grid: g });
+    terrainChanged();
+  };
+  const reset = el.querySelector<HTMLButtonElement>("#b-kt-reset");
+  if (reset) reset.onclick = () => {
+    ks().excluded = [];
+    terrainChanged();
   };
   el.querySelectorAll<HTMLTableRowElement>("[data-fly]").forEach((r) => {
     r.onclick = () => {
@@ -1151,7 +1195,7 @@ function drawResult() {
   clearMarkers("lows");
   t.keyTerrain.forEach((s: KeyTerrainSite) => {
     const ll = ptLL(s);
-    addMarker("kt", ll, "mk-kt", s.id.slice(1), `<b>${s.id}: EMS key terrain</b><br>${esc(mgrsOf(ll))}<br>${fmt(s.z)} m; a ${scenario.keyTerrain.mastM} m mast sees ${fmt(s.seenKm2)} km² (${fmt(s.seenPct, 1)}% of the AO)`);
+    addMarker("kt", ll, "mk-kt", s.id.slice(1), `<b>${s.id}${s.name ? ` ${esc(s.name)}` : ""}: EMS key terrain</b><br>${esc(mgrsOf(ll))}<br>${fmt(s.z)} m; a ${scenario.keyTerrain.mastM} m mast sees ${fmt(s.seenKm2)} km² (${fmt(s.seenPct, 1)}% of the AO)`);
   });
   t.highPoints.forEach((p) => {
     const ll = ptLL(p);
