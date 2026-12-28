@@ -29,7 +29,7 @@ service, and nothing the student enters is sent anywhere. The only downloads are
    (save as .docx or PDF first). You can also click the map to read a grid.
 2. **Area of operations.** The NW and SE corners (MGRS or lat/long) give the AO rectangle, its size in km², the UTM
    zone and the analysis grid spacing.
-3. **Terrain and key terrain.** *Run terrain analysis* downloads open elevation for the AO plus a margin and finds:
+3. **Terrain and key terrain.** *Run the analysis* downloads open elevation for the AO plus a margin and finds:
    - high points and low points;
    - dead zones: masked ground such as draws and valleys, where a 2 m antenna's horizon is above 1.5° in at least
      12 of 16 directions within 5 km;
@@ -104,9 +104,10 @@ npm run regress:bullrun  # rerun the planning cell's BULLRUN_COAST v1 AO and com
 ```
 
 The BULLRUN_COAST regression (Bull Run Mountains to the Chesapeake, 400 m cells) gives an AO of 45,518 km² against the
-earlier 45,502 km² (0.03%), and every earlier K1 to K8 site has a new top-12 site on the same high ground (within
-4 km, the peak spacing) with a seen area within 20%. With the earlier tool's exact grid alignment, 8 of 8 land within
-1.6 km. The earlier K6 and K7 both match the new K9, and the new K9 ranks ninth.
+earlier 45,502 km² (0.03%). It uses the app's own hill screening with the earlier run's antennas and range. Every
+earlier K1 to K8 site has a site in the new top 25 on the same high ground (within 4 km) with a seen area within 20%.
+Six are within 10%; K6 (10.2% lower) and K7 (15.8% lower) are over it. Ranks differ from the earlier list (K6 is now K15
+and K7 is K23) because the app screens summits closer together, so more hills rank between them.
 
 ## Development
 
