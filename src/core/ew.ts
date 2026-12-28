@@ -9,6 +9,9 @@
 //          off-axis rejection, above the satellite downlink.
 // DF       A DF site hears a radio in a cell when that radio's transmission arrives above the site's sensitivity,
 //          inside its stated range and span: where a student's radio would give itself away.
+// Line of sight  Above HF, jamming and DF act only where the EW antenna has line of sight to the radio (the same
+//          terrain test as key terrain): a ridge between them blocks both. On HF the sky wave reaches past ridges, so
+//          no line-of-sight test is applied there.
 //
 // Enemy systems use ODIN WEG values (frequency span, stated range) via the planning cell's I12 library. Their power is
 // not on the cards, so ERP is a planner value, labelled. Friendly systems are generic planner presets: Marine EW
@@ -16,6 +19,7 @@
 
 import type { Grid } from "./grid";
 import { coverage, eirpDbm, noiseDbm, type NetResult, type RadioProfile, type Side } from "./radio";
+import { SEEN, viewshed } from "./viewshed";
 
 export interface EwSystem {
   id: string;
@@ -127,6 +131,14 @@ export function ewEffect(grid: Grid, ao: Uint8Array, band: string, victim: Side,
       continue;
     }
     const rmax = Math.min(sys.rangeKm * 1000, span);
+    // Above HF, a cell counts only if the EW antenna can see a radio there over the terrain.
+    const los = f >= 30 ? viewshed(grid, a.x, a.y, sys.antennaM, rxH, rmax, k) : null;
+    const inSight = (kk: number) => {
+      if (!los) return true;
+      const ii = Math.floor(kk / grid.nx) - los.i0;
+      const jj = (kk % grid.nx) - los.j0;
+      return ii >= 0 && jj >= 0 && ii < los.ni && jj < los.nj && los.vis[ii * los.nj + jj] === SEEN;
+    };
     if (canJam) {
       const w = coverage(grid, a.x, a.y, sys.antennaM, rxH, f, eirpDbm(sys.erpW, 0) + rxG, rmax, k, coarse);
       for (let ii = 0; ii < w.ni; ii++) {
@@ -136,6 +148,7 @@ export function ewEffect(grid: Grid, ao: Uint8Array, band: string, victim: Side,
           const kk = (w.i0 + ii) * grid.nx + (w.j0 + jj);
           const m = net.margin[kk];
           if (!ao[kk] || !(m >= 0)) continue; // nothing to jam where the net doesn't reach
+          if (!inSight(kk)) continue;
           let hit: boolean;
           if (band === "GNSS") hit = J >= EW_LIMITS.gnssSignalDbm + EW_LIMITS.gnssTolDb;
           else if (band === "SATCOM") hit = J - EW_LIMITS.satOffAxisDb - EW_LIMITS.satDownDbm >= EW_LIMITS.jsReqDb;
@@ -145,7 +158,7 @@ export function ewEffect(grid: Grid, ao: Uint8Array, band: string, victim: Side,
       }
       // A station hears the net over its own link, not from its own transmitter: compare J there with that link.
       for (const s of st) {
-        if (s.jammedBy.includes(a.name)) continue;
+        if (s.jammedBy.includes(a.name) || !inSight(s.k)) continue;
         const [i, j] = [Math.floor(s.k / grid.nx), s.k % grid.nx];
         const ii = i - w.i0;
         const jj = j - w.j0;
@@ -165,13 +178,13 @@ export function ewEffect(grid: Grid, ao: Uint8Array, band: string, victim: Side,
       for (let ii = 0; ii < w.ni; ii++) {
         for (let jj = 0; jj < w.nj; jj++) {
           const kk = (w.i0 + ii) * grid.nx + (w.j0 + jj);
-          if (ao[kk] && w.m[ii * w.nj + jj] >= 0) heard[kk] = 1;
+          if (ao[kk] && w.m[ii * w.nj + jj] >= 0 && inSight(kk)) heard[kk] = 1;
         }
       }
       for (const s of st) {
         const ii = Math.floor(s.k / grid.nx) - w.i0;
         const jj = (s.k % grid.nx) - w.j0;
-        if (ii >= 0 && jj >= 0 && ii < w.ni && jj < w.nj && w.m[ii * w.nj + jj] >= 0 && !s.heardBy.includes(a.name)) s.heardBy.push(a.name);
+        if (ii >= 0 && jj >= 0 && ii < w.ni && jj < w.nj && w.m[ii * w.nj + jj] >= 0 && inSight(s.k) && !s.heardBy.includes(a.name)) s.heardBy.push(a.name);
       }
     }
   }
